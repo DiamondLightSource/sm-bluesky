@@ -51,7 +51,7 @@ dev = [
     "sphinx-autobuild",
     "sphinx-copybutton",
     "sphinx-design",
-    "tox-uv-bare",
+    "tox-uv",
     "types-mock",
     "pytest-asyncio",
     # Temp pin to avoid requests raising exception. See https://github.com/psf/requests/issues/7219
@@ -67,10 +67,6 @@ GitHub = "https://github.com/DiamondLightSource/sm-bluesky"
 [[project.authors]] # Further authors may be added by duplicating this section
 email = "raymond.fan@diamond.ac.uk"
 name = "Raymond Fan"
-
-[tool.uv]
-# Minimum uv to fix eMudhra CA cert incident (see discuss.python.org/t/109576)
-required-version = ">=0.13.5"
 
 [tool.setuptools_scm]
 version_file = "src/sm_bluesky/_version.py"
