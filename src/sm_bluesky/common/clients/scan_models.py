@@ -1,5 +1,6 @@
 """Data models shared by the BlueAPI session and the interactive plot window."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,3 +84,23 @@ class FitSummary:
     zero_crossing: list[float]
     max_slope_x: float
     min_slope_x: float
+
+
+@dataclass
+class ScanRecord:
+    """Collected data, fit summaries, and Bluesky metadata for one scan."""
+
+    data: dict[str, list[Any]] = field(default_factory=dict)
+    analysis: dict[str, FitSummary] = field(default_factory=dict)
+    meta: ScanMeta = field(default_factory=ScanMeta)
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> "ScanRecord":
+        """Make ScanRecord from a JSON dictionary."""
+        return cls(
+            data=raw["data"],
+            analysis={
+                name: FitSummary(**summary) for name, summary in raw["analysis"].items()
+            },
+            meta=ScanMeta(**raw["meta"]),
+        )
