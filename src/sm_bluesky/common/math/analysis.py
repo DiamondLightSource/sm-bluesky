@@ -135,12 +135,10 @@ def fit_gaussian(
 def monotonic_segments(
     x: Sequence[float] | np.ndarray, tolerance: float = 0.5
 ) -> list[slice]:
-    """Split the indices of ``x`` into runs where ``x`` moves in one direction.
+    """Split the indices of ``x`` into multiple``x`` in single direction moves.
 
-    A reversal only counts once ``x`` has moved back from the furthest point of
-    the current run by more than ``tolerance`` times the median step, so
-    readback jitter does not split a scan. The furthest point ends the run it
-    closes, so the slices partition ``x``. Monotonic data returns one slice.
+    A ``x`` direction is consider reversed if it moved back from the furthest point#
+     by more than ``tolerance`` times the median step.
 
     Parameters
     ----------
