@@ -9,6 +9,7 @@ from blueapi.core import DataEvent
 
 from sm_bluesky.common.cli import load_config
 from sm_bluesky.common.clients.blueapi_session import BlueAPISession
+from sm_bluesky.common.clients.scan_models import ScanRecord
 
 
 def test_load_config_with_path(tmp_path: Path) -> None:
@@ -151,7 +152,7 @@ def test_start_shell(mock_start: MagicMock, session: BlueAPISession) -> None:
         "show_plan": session.print_plans,
         "dev": session.bc.devices,
         "show_devices": session.print_devices,
-        "scan_data": session.data,
+        "scans": session.scans,
         "plot": session.plot,
         "run": session.run,
         "fit_scan": session.fit_scan,
@@ -165,13 +166,13 @@ def test_callbacks_handling(
 ) -> None:
     callback(_start_event())
     assert session.current_scan_id == "scan1"
-    assert "scan1" in session.data
+    assert "scan1" in session.scans
     mock_echo.assert_any_call(
         "1970-01-01 00:00:00 - Run started (scan_id=scan1, uid=uid1)"
     )
 
     callback(_data_event({"motor1": 10.5}))
-    assert session.data["scan1"]["motor1"] == [10.5]
+    assert session.scans["scan1"].data["motor1"] == [10.5]
     mock_echo.assert_any_call("1970-01-01 00:00:01 - Point 1: motor1=10.5")
 
     callback(_stop_event())
@@ -187,7 +188,7 @@ def test_callback_scan_id_collision(
     for i, expected_id in enumerate(("scan1", "scan1_1", "scan1_2")):
         callback(_start_event(scan_id="scan1", uid=f"uid{i}", task_id=f"task{i}"))
         assert session.current_scan_id == expected_id
-        assert expected_id in session.data
+        assert expected_id in session.scans
         mock_echo.assert_any_call(
             f"1970-01-01 00:00:00 - Run started (scan_id={expected_id}, uid=uid{i})"
         )
@@ -235,19 +236,28 @@ def test_blueapi_session_scan_caching(
     callback = mock_client.add_callback.call_args[0][0]
 
     callback(_start_event(scan_id=888, time=0.0))
-    assert session1.data["888"] == {}
+    assert session1.scans["888"].data == {}
 
     callback(_data_event({"motor": 10}, time=0.0))
-    assert session1.data["888"]["motor"] == [10]
+    assert session1.scans["888"].data["motor"] == [10]
 
     callback(_stop_event(time=0.0))
     cache_file = tmp_path / ".sm-bluesky" / "cache" / "test-session_scans.jsonl"
     assert cache_file.exists()
-    assert json.loads(cache_file.read_text().strip()) == {"888": {"motor": [10]}}
+    assert json.loads(cache_file.read_text().strip()) == {
+        "scan_id": "888",
+        "data": {"motor": [10]},
+        "analysis": {},
+        "meta": {
+            "start": {"scan_id": 888, "uid": "uid1", "time": 0.0},
+            "descriptors": {},
+            "stop": {"exit_status": "success", "time": 0.0, "uid": "uid1"},
+        },
+    }
 
     session2 = BlueAPISession(config=config, instrument_session="test-session")
-    assert "888" in session2.data
-    assert session2.data["888"]["motor"] == [10]
+    assert "888" in session2.scans
+    assert session2.scans["888"].data["motor"] == [10]
 
 
 def test_blueapi_session_corrupt_scan_cache(
@@ -261,7 +271,7 @@ def test_blueapi_session_corrupt_scan_cache(
 
     config = ApplicationConfig()
     session = BlueAPISession(config=config, instrument_session="bad-session")
-    assert session.data == {}
+    assert session.scans == {}
 
 
 def test_blueapi_session_no_instrument_session_cache_bypassed(
@@ -282,7 +292,7 @@ def test_blueapi_session_write_cache_error(
 
     config = ApplicationConfig()
     session = BlueAPISession(config=config, instrument_session="err-session")
-    session.data["123"] = {"motor": [10]}
+    session.scans["123"] = ScanRecord(data={"motor": [10]})
 
     with patch("click.echo") as mock_echo:
         session._save_scan_to_cache("123")
