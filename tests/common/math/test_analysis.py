@@ -124,9 +124,10 @@ def test_fit_gaussian_dimension_mismatch_raises() -> None:
     [
         (-5.0, 5.0, 101, 0.0, 1.0, 1.0, 0.0, 1e-4),
         (0.0, 20.0, 201, 7.5, 1.5, 10.0, 0.0, 0.05),
+        (0.0, 10.0, 101, 4.0, 0.8, 25.0, 50.0, 0.05),
         (0.0, 10.0, 101, 3.5, 0.8, -25.0, 50.0, 0.05),
     ],
-    ids=["symmetric", "shifted", "negative_peak"],
+    ids=["symmetric", "shifted", "positive_with_baseline", "negative_peak"],
 )
 def test_calculate_com_peaks(
     start: float,
@@ -142,13 +143,6 @@ def test_calculate_com_peaks(
     y = baseline + height * np.exp(-((x - x0) ** 2) / (2 * sigma**2))
 
     assert calculate_com(x, y) == pytest.approx(x0, abs=tol)
-
-
-def test_calculate_com_subtract_baseline_removes_offset() -> None:
-    x = np.linspace(0, 10, 101)
-    y = 50.0 + 25.0 * np.exp(-((x - 4.0) ** 2) / (2 * 0.8**2))
-
-    assert calculate_com(x, y, subtract_baseline=True) == pytest.approx(4.0, abs=0.05)
 
 
 def test_calculate_com_without_baseline_subtraction_is_biased() -> None:
@@ -377,7 +371,6 @@ def test_derivatives_readback_jitter_has_no_nan() -> None:
     assert not np.any(np.isnan(res.d1))
 
 
-@pytest.mark.parametrize("field", ["d1", "d2"])
 @pytest.mark.parametrize(
     "y",
     [
@@ -386,11 +379,12 @@ def test_derivatives_readback_jitter_has_no_nan() -> None:
     ],
     ids=["zero_over_zero", "nonzero_over_zero"],
 )
-def test_derivatives_repeated_x_has_no_inf(field: str, y: list[float]) -> None:
+def test_derivatives_repeated_x_has_no_inf(y: list[float]) -> None:
     x = [1.0, 2.0, 3.0, 3.0, 4.0, 5.0]
     res = calculate_derivatives(x, y)
 
-    assert not np.any(np.isinf(getattr(res, field)))
+    assert not np.any(np.isinf(res.d1))
+    assert not np.any(np.isinf(res.d2))
 
 
 def test_derivatives_repeated_x_slopes_ignore_undefined_points() -> None:
