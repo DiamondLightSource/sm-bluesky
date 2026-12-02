@@ -441,8 +441,9 @@ def test_auto_analyse_empty_scan_reports_failure(
     assert session.scans["empty"].analysis == {}
 
 
-@pytest.fixture
-def session_with_failed_det(session: BlueAPISession, callback) -> BlueAPISession:
+def test_auto_analyse_continues_after_channel_failure(
+    session: BlueAPISession, callback, mock_echo: MagicMock
+) -> None:
     real_fit = session._fit
 
     def failing_fit(scan_id: str, x_col: str, y_col: str, *args: Any):
@@ -458,25 +459,10 @@ def session_with_failed_det(session: BlueAPISession, callback) -> BlueAPISession
             START_HINTS,
             DESCRIPTOR_HINTS,
         )
-    return session
 
-
-def test_auto_analyse_reports_channel_failure(
-    session_with_failed_det: BlueAPISession, mock_echo: MagicMock
-) -> None:
-    mock_echo.assert_any_call("Auto-fit failed for det: boom")
-
-
-def test_auto_analyse_fits_remaining_channels_after_failure(
-    session_with_failed_det: BlueAPISession,
-) -> None:
-    assert list(session_with_failed_det.scans["47"].analysis) == ["fluo"]
-
-
-def test_auto_analyse_last_fit_skips_failed_channel(
-    session_with_failed_det: BlueAPISession,
-) -> None:
-    assert session_with_failed_det.last_fit.y == "fluo"
+    mock_echo.assert_any_call("Auto-fit failed for det: boohoo")
+    assert list(session.scans["47"].analysis) == ["fluo"]
+    assert session.last_fit.y == "fluo"
 
 
 def test_auto_analyse_disabled_skips_fit(session: BlueAPISession, callback) -> None:
