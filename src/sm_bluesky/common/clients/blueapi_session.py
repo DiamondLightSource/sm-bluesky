@@ -48,6 +48,16 @@ class LastFit:
     min_slope_x: float | None = None
     zero_crossing: list[float] | None = None
 
+    def reset(self) -> None:
+        """Clear all fields in place so external references stay valid."""
+        self.x = None
+        self.y = None
+        self.centre = None
+        self.com = None
+        self.max_slope_x = None
+        self.min_slope_x = None
+        self.zero_crossing = None
+
 
 class BlueAPISession:
     def __init__(
@@ -105,7 +115,7 @@ class BlueAPISession:
                         n_skipped += 1
                         continue
                     self.scans[scan_id] = record
-        except OSError as e:
+        except Exception as e:
             click.echo(f"Warning: Could not read scan cache: {e}")
             return
 
@@ -229,6 +239,8 @@ class BlueAPISession:
     ) -> FitResult:
         """Perform Gaussian fit and Centre of Mass calculation on scan data."""
         if scan_id is None:
+            if not self.scans:
+                raise ValueError("No scans available")
             scan_id = next(reversed(self.scans))
         scan_id = str(scan_id)
         x_col, y_cols = self._resolve_fit_axes(scan_id, x, y)
@@ -249,7 +261,7 @@ class BlueAPISession:
         x_col = (
             x
             or (self.preferred_x if self.preferred_x in scan else None)
-            or _match_motor(meta.motors, scan)
+            or _match_scan_axis(meta.scan_axes, scan)
             or POINT_NUMBER
         )
 
@@ -259,7 +271,7 @@ class BlueAPISession:
             y_cols = [str(self.preferred_y)]
         else:
             y_cols = [f for f in meta.detector_fields if f in scan and f != x_col] or [
-                k for k in scan if k != x_col and k not in meta.motors
+                k for k in scan if k != x_col and not meta.is_scan_axis(k)
             ]
 
         for col in (x_col, *y_cols):
@@ -329,6 +341,7 @@ class BlueAPISession:
 
     def _auto_analyse(self, scan_id: str) -> None:
         """Fit every Y channel of a finished scan; ``last_fit`` is the first result."""
+        self.last_fit.reset()
         try:
             x_col, y_cols = self._resolve_fit_axes(scan_id, None, None)
         except Exception as e:
@@ -466,12 +479,12 @@ class BlueAPISession:
         return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def _match_motor(motors: list[str], scan: Mapping[str, Any]) -> str | None:
-    """Return the scan key for the first motor, matching device-name prefixes."""
-    for motor in motors:
-        if motor in scan:
-            return motor
-        prefixed = next((k for k in scan if k.startswith(f"{motor}-")), None)
+def _match_scan_axis(axes: list[str], scan: Mapping[str, Any]) -> str | None:
+    """Return the first scan axis in scan."""
+    for axis in axes:
+        if axis in scan:
+            return axis
+        prefixed = next((k for k in scan if k.startswith(f"{axis}-")), None)
         if prefixed is not None:
             return prefixed
     return None

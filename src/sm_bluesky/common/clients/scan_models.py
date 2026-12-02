@@ -27,25 +27,39 @@ class ScanMeta:
     stop: dict[str, Any] = field(default_factory=dict)
 
     @property
-    def motors(self) -> list[str]:
-        """Data keys of the primary stream's scanned axes from ``start``."""
+    def scan_axes(self) -> list[str]:
+        """Best-guess primary-stream axis keys from ``start`` and descriptor hints."""
         dimensions = self.start.get("hints", {}).get("dimensions") or []
-        motors = [
+        axes = [
             f for fields, stream in dimensions if stream == "primary" for f in fields
         ]
-        return motors or [str(m) for m in self.start.get("motors", [])]
+        if axes:
+            return axes
+        start_motors = [str(m) for m in self.start.get("motors", [])]
+        primary_hints = self.descriptors.get("primary", {}).get("hints", {})
+        if not isinstance(primary_hints, dict):
+            return start_motors
+        resolved: list[str] = []
+        for motor in start_motors:
+            hint = primary_hints.get(motor)
+            fields = hint.get("fields", []) if isinstance(hint, dict) else []
+            resolved.extend(fields if fields else [motor])
+        return resolved
+
+    def is_scan_axis(self, name: str) -> bool:
+        axes = set(self.scan_axes) | {str(m) for m in self.start.get("motors", [])}
+        return any(name == a or name.startswith(f"{a}-") for a in axes)
 
     @property
     def detector_fields(self) -> list[str]:
         """Detector data keys from primary descriptor hints, or start detectors."""
         primary = self.descriptors.get("primary", {})
-        motors = set(self.motors)
         hinted = [
             f
             for hint in primary.get("hints", {}).values()
             if isinstance(hint, dict)
             for f in hint.get("fields", [])
-            if f not in motors
+            if not self.is_scan_axis(f)
         ]
         if hinted:
             return hinted
@@ -53,11 +67,14 @@ class ScanMeta:
         object_keys = primary.get("object_keys", {})
         if isinstance(object_keys, dict):
             from_objects = [
-                f for d in detectors for f in object_keys.get(d, []) if f not in motors
+                f
+                for d in detectors
+                for f in object_keys.get(d, [])
+                if not self.is_scan_axis(f)
             ]
             if from_objects:
                 return from_objects
-        return [d for d in detectors if d not in motors]
+        return [d for d in detectors if not self.is_scan_axis(d)]
 
 
 @dataclass
