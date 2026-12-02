@@ -297,6 +297,29 @@ def test_descriptor_without_run_ignored(session: BlueAPISession, callback) -> No
             ("sx-user_readback", ["det"]),
             id="motor_device_name_matches_prefixed_key",
         ),
+        pytest.param(
+            {
+                "stage-user_setpoint": X_VALS,
+                "stage-user_readback": X_VALS,
+                "det": PEAK,
+            },
+            ScanMeta(
+                start={"motors": ["stage"]},
+                descriptors={
+                    "primary": {
+                        "hints": {
+                            "stage": {"fields": ["stage-user_readback"]},
+                            "det": {"fields": ["det"]},
+                        }
+                    }
+                },
+            ),
+            None,
+            None,
+            (None, None),
+            ("stage-user_readback", ["det"]),
+            id="motor_descriptor_hint_before_setpoint",
+        ),
     ],
 )
 def test_resolve_fit_axes(
@@ -421,6 +444,11 @@ def test_fit_scan_log_df(
         assert res.df.d1 != expected_d1
 
 
+def test_fit_scan_no_scans_raises(session: BlueAPISession) -> None:
+    with pytest.raises(ValueError, match="No scans available"):
+        session.fit_scan()
+
+
 def test_fit_scan_missing_scan_id_raises(populated_session: BlueAPISession) -> None:
     with pytest.raises(KeyError, match="non_existent_888"):
         populated_session.fit_scan(scan_id="non_existent_888")
@@ -439,6 +467,23 @@ def test_auto_analyse_empty_scan_reports_failure(
     callback(_stop())
     mock_echo.assert_any_call("Auto-fit failed: Scan has no data")
     assert session.scans["empty"].analysis == {}
+
+
+def test_auto_analyse_resets_last_fit_on_total_failure(
+    session: BlueAPISession, callback
+) -> None:
+    initial_last_fit = session.last_fit
+    _run_scan(
+        callback,
+        "good",
+        {"det": PEAK, "motor-pos": X_VALS},
+        START_HINTS,
+        DESCRIPTOR_HINTS,
+    )
+    assert session.last_fit is initial_last_fit
+    callback(_start("empty"))
+    callback(_stop())
+    assert session.last_fit == LastFit()
 
 
 def test_auto_analyse_continues_after_channel_failure(
@@ -514,16 +559,6 @@ BAD_RECORDS = [
 ]
 
 
-@pytest.mark.parametrize("bad", BAD_RECORDS)
-def test_cache_bad_line_does_not_stop_cache_load(
-    mock_client_class: MagicMock, tmp_path: Path, bad: str
-) -> None:
-    _write_cache(tmp_path, [bad, GOOD_RECORD])
-    session = BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
-    assert list(session.scans) == ["1"]
-    assert session.scans["1"].meta.motors == ["m"]
-
-
 def test_cache_bad_line_is_reported(
     mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
 ) -> None:
@@ -539,6 +574,22 @@ def test_cache_unreadable_file_is_reported(
     with patch("builtins.open", side_effect=OSError("denied")):
         BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
     mock_echo.assert_any_call("Warning: Could not read scan cache: denied")
+
+
+def test_cache_undecodable_file_does_not_crash(
+    mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
+) -> None:
+    cache_dir = tmp_path / ".sm-bluesky" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "binary_scans.jsonl").write_bytes(b"\xff\xfe\x00invalid")
+
+    session = BlueAPISession(config=ApplicationConfig(), instrument_session="binary")
+
+    assert session.scans == {}
+    assert any(
+        "Warning: Could not read scan cache:" in str(call.args[0])
+        for call in mock_echo.call_args_list
+    )
 
 
 def test_empty_refit_removes_previous_summary(

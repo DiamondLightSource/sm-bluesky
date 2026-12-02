@@ -137,8 +137,8 @@ def monotonic_segments(
 ) -> list[slice]:
     """Split the indices of ``x`` into multiple``x`` in single direction moves.
 
-    A ``x`` direction is consider reversed if it moved back from the furthest point#
-     by more than ``tolerance`` times the median step.
+    Direction is considered reversed once ``x`` moves back from its furthest
+    point by more than ``tolerance`` times the median non-zero step.
 
     Parameters
     ----------

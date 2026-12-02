@@ -260,20 +260,6 @@ def test_blueapi_session_scan_caching(
     assert session2.scans["888"].data["motor"] == [10]
 
 
-def test_blueapi_session_corrupt_scan_cache(
-    mock_client_class: MagicMock, tmp_path: Path
-) -> None:
-
-    cache_dir = tmp_path / ".sm-bluesky" / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    cache_file = cache_dir / "bad-session_scans.jsonl"
-    cache_file.write_text("invalid json format {")
-
-    config = ApplicationConfig()
-    session = BlueAPISession(config=config, instrument_session="bad-session")
-    assert session.scans == {}
-
-
 def test_blueapi_session_no_instrument_session_cache_bypassed(
     session: BlueAPISession,
 ) -> None:

@@ -7,29 +7,56 @@ from sm_bluesky.common.clients.scan_models import FitSummary, ScanMeta, ScanReco
 
 
 @pytest.mark.parametrize(
-    "doc, expected",
+    "doc, primary, expected",
     [
         pytest.param(
             {"hints": {"dimensions": [[["m1"], "primary"]]}, "motors": ["dev"]},
+            {},
             ["m1"],
-            id="primary_dimensions_over_motors",
+            id="dimensions_over_motors",
         ),
         pytest.param(
             {"hints": {"dimensions": [[["m1", "m2"], "primary"]]}},
+            {},
             ["m1", "m2"],
             id="multi_motor_dimensions",
         ),
         pytest.param(
             {"hints": {"dimensions": [[["t"], "baseline"]]}, "motors": ["m1"]},
+            {},
             ["m1"],
             id="baseline_dimensions_ignored",
         ),
-        pytest.param({"motors": ["m1"]}, ["m1"], id="motors_fallback"),
-        pytest.param({}, [], id="empty"),
+        pytest.param(
+            {"motors": ["stage"]},
+            {"hints": {"stage": {"fields": ["stage-user_readback"]}}},
+            ["stage-user_readback"],
+            id="motor_descriptor_hints_over_motor",
+        ),
+        pytest.param({"motors": ["m1"]}, {}, ["m1"], id="motors_fallback"),
+        pytest.param({}, {}, [], id="empty"),
     ],
 )
-def test_scan_meta_motors(doc: dict, expected: list[str]) -> None:
-    assert ScanMeta(start=doc).motors == expected
+def test_scan_meta_scan_axes(doc: dict, primary: dict, expected: list[str]) -> None:
+    descriptors = {"primary": primary} if primary else {}
+    assert ScanMeta(start=doc, descriptors=descriptors).scan_axes == expected
+
+
+@pytest.mark.parametrize(
+    "field, expected",
+    [
+        pytest.param("dcm", True, id="exact_device"),
+        pytest.param("dcm-energy", True, id="prefixed_field"),
+        pytest.param("energy", True, id="descriptor_hinted_field"),
+        pytest.param("det", False, id="detector"),
+    ],
+)
+def test_scan_meta_is_scan_axis(field: str, expected: bool) -> None:
+    meta = ScanMeta(
+        start={"motors": ["dcm"], "detectors": ["det"]},
+        descriptors={"primary": {"hints": {"dcm": {"fields": ["energy"]}}}},
+    )
+    assert meta.is_scan_axis(field) is expected
 
 
 @pytest.mark.parametrize(
@@ -40,6 +67,18 @@ def test_scan_meta_motors(doc: dict, expected: list[str]) -> None:
             {"hints": {"a": {"fields": ["a1", "a2"]}, "b": {"fields": ["b1"]}}},
             ["a1", "a2", "b1"],
             id="primary_hints",
+        ),
+        pytest.param(
+            {"motors": ["dcm"]},
+            {"hints": {"group": {"fields": ["dcm-energy", "det"]}}},
+            ["det"],
+            id="motor_prefixed_field_excluded",
+        ),
+        pytest.param(
+            {"motors": ["dcm"]},
+            {"hints": {"dcm": {"fields": ["energy"]}, "det": {"fields": ["i0"]}}},
+            ["i0"],
+            id="motor_descriptor_hint_excluded",
         ),
         pytest.param(
             {"motors": ["m1"], "detectors": ["det1"]},

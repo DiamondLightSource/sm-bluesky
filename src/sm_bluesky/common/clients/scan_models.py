@@ -54,27 +54,26 @@ class ScanMeta:
     def detector_fields(self) -> list[str]:
         """Detector data keys from primary descriptor hints, or start detectors."""
         primary = self.descriptors.get("primary", {})
-        hinted = [
-            f
-            for hint in primary.get("hints", {}).values()
-            if isinstance(hint, dict)
-            for f in hint.get("fields", [])
-            if not self.is_scan_axis(f)
-        ]
-        if hinted:
-            return hinted
         detectors = [str(d) for d in self.start.get("detectors", [])]
+
+        hinted: list[str] = []
+        primary_hints = primary.get("hints", {})
+        if isinstance(primary_hints, dict):
+            for hint in primary_hints.values():
+                if isinstance(hint, dict):
+                    hinted.extend(hint.get("fields", []))
+
+        from_objects: list[str] = []
         object_keys = primary.get("object_keys", {})
         if isinstance(object_keys, dict):
-            from_objects = [
-                f
-                for d in detectors
-                for f in object_keys.get(d, [])
-                if not self.is_scan_axis(f)
-            ]
-            if from_objects:
-                return from_objects
-        return [d for d in detectors if not self.is_scan_axis(d)]
+            for det in detectors:
+                from_objects.extend(object_keys.get(det, []))
+
+        for candidates in (hinted, from_objects, detectors):
+            fields = [f for f in candidates if not self.is_scan_axis(f)]
+            if fields:
+                return fields
+        return []
 
 
 @dataclass
