@@ -3,6 +3,7 @@ from .analysis import (
     calculate_com,
     calculate_derivatives,
     fit_gaussian,
+    monotonic_segments,
 )
 from .conversion import cal_range_num, step_size_to_step_num, to_float
 from .rebinning import (
@@ -18,6 +19,7 @@ __all__ = [
     "calculate_com",
     "calculate_derivatives",
     "fit_gaussian",
+    "monotonic_segments",
     "cal_range_num",
     "edges_from_centres",
     "step_size_to_step_num",

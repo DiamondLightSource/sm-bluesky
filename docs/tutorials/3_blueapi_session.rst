@@ -54,17 +54,17 @@ Once the interactive IPython shell is running, you have access to:
 * ``dev``: A shortcut to access available devices (e.g., ``dev.dcm``).
 * ``show_plan()``: Prints a list of all plans available on the server.
 * ``show_devices()``: Prints a list of all devices available on the server.
-* ``scan_data``: A dictionary containing all collected event data from your scans.
+* ``scans``: A dictionary of ``ScanRecord`` with key ``scan_id``, each holding ``data`` (measurements), ``analysis`` (fit summaries keyed by Y channel), and ``meta`` (stores the run's ``start``, ``descriptors``, and ``stop`` documents, with ``scan_axes`` and ``detector_fields`` properties).
 * ``plot(scan_id=None, cmap="viridis")``: Opens an interactive visualisation window.
 * ``run(script)``: Executes a Python script inside the active session namespace (a shortcut for ``%run -i <script>``).
-* ``fit_scan(scan_id=None, x=None, y=None, guess=None, log_df=None)``: Performs a 1D Gaussian fit, centre-of-mass (COM) calculation, and derivative on scan data.
+* ``fit_scan(scan_id=None, x=None, y=None, guess=None, log_df=None)``: Performs a 1D Gaussian fit, centre-of-mass (COM) calculation, and derivative on one channel of a scan, and stores the result in ``scans[scan_id].analysis``.
 * ``set_fit_axes(x=None, y=None, log_df=False)``: Sets preferred X and Y channel names (and optional log derivative flag) for ``fit_scan()`` for post-scan analysis.
-* ``last_fit``: Stores the latest fitted summary parameters (``centre``, ``com``, ``max_slope_x``, ``min_slope_x``, ``zero_crossing``) for interactive use and scripting.
+* ``last_fit``: Stores the latest fitted summary parameters (``x``, ``y``, ``centre``, ``com``, ``max_slope_x``, ``min_slope_x``, ``zero_crossing``) for interactive use and scripting.
 
 Writing & Running Scan Scripts
 ------------------------------
 
-To automate sequences of scans, loops, or custom logic, you can write a standard Python script that directly uses session objects (``pl``, ``dev``, ``bc``, ``scan_data``, ``plot``) and run it inside the session.
+To automate sequences of scans, loops, or custom logic, you can write a standard Python script that directly uses session objects (``pl``, ``dev``, ``bc``, ``scans``, ``plot``) and run it inside the session.
 
 Creating a Script
 ^^^^^^^^^^^^^^^^^
@@ -112,7 +112,7 @@ When you initialise a ``BlueAPISession``, it automatically subscribes to data ev
 Accessing Data
 ^^^^^^^^^^^^^^
 
-Live data is stored in the ``scan_data`` dictionary, which is keyed first by the ``scan_id`` and then by the device name.
+Live data is stored in the ``scans`` dictionary, keyed by ``scan_id``. Each entry is a ``ScanRecord`` with ``.data``, ``.analysis``, and ``.meta``.
 
 .. code-block:: python
 
@@ -125,21 +125,22 @@ Live data is stored in the ``scan_data`` dictionary, which is keyed first by the
     pl.step_scan([dev.idd_gap], [[dev.pgm.energy, [200, 300, 1]]])
 
     # Access the collected data for a specific scan ID
-    print(scan_data["1"])
+    print(scans["1"].data)
 
     # Or access data from the most recent scan
-    last_scan_id = next(reversed(scan_data))
-    print(scan_data[last_scan_id])
+    last_scan_id = next(reversed(scans))
+    print(scans[last_scan_id].data)
 
 Scan Fitting & Auto-Analysis
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 By default (``auto_analyse=True``), ``BlueAPISession`` automatically analyses each scan when it completes:
 
-* Fits a 1D Gaussian plus linear background to the scan data.
-* Calculates the centre of mass (COM) and 1st/2nd numerical derivatives (``d1``, ``d2``).
-* Appends the derived curves (``gaussian``, ``d1``, ``d2``) and scalar metrics (``centre``, ``com``, ``zero_crossing``, ``max_slope_x``, ``min_slope_x``) to ``scan_data[scan_id]``.
-* Updates ``last_fit`` with ``centre``, ``com``, ``max_slope_x``, ``min_slope_x``, and ``zero_crossing``.
+* Picks the X axis from the scanned motor (falling back to ``Point number`` when no motor is hinted) and the Y channels from the detector fields of the run's documents.
+* Fits a 1D Gaussian plus linear background to every Y channel against X.
+* Calculates the centre of mass (COM) and 1st/2nd numerical derivatives (``d1``, ``d2``). For loop scans the derivatives are taken separately in each scan direction.
+* Stores one ``FitSummary`` per Y channel in ``scans[scan_id].analysis[y]``, holding the fitted ``x`` and ``y`` names, ``log_df``, the curves (``gaussian``, ``d1``, ``d2``), and the parameters (``centre``, ``fwhm``, ``height``, ``amplitude``, ``sigma``, ``com``, ``zero_crossing``, ``max_slope_x``, ``min_slope_x``).
+* Updates ``last_fit`` from the first Y channel.
 
 You can also configure preferred fit axes or run fits manually on any scan:
 
@@ -151,6 +152,10 @@ You can also configure preferred fit axes or run fits manually on any scan:
     # Fit the most recent scan (or pass a specific scan_id, x, y, or initial guess)
     res = fit_scan()
     res = fit_scan(scan_id="30", x="pgm-energy", y="det1")
+
+    # Look up the fit of a specific channel
+    fit = scans["30"].analysis["det1"]
+    print(fit.x, fit.y, fit.centre, fit.fwhm, fit.height)
 
     # Access the latest fitted summary parameters via last_fit
     print(
@@ -183,6 +188,7 @@ The interactive plot window polls for new data in the background as a scan progr
     * **2D Grid:** Rebin 2D step or fast grid scans into a 2D heatmap (``X``, ``Y``, and colour ``Z``) with a colorbar, automatically falling back to a scatter plot for ungridded points.
     * **2D Contour:** Render filled triangulated contours of ``(X, Y, Z)`` data with a colorbar (falling back to a scatter plot when points are collinear or fewer than three).
 * **Log Scale:** Toggle logarithmic scaling on the Y axis (in **1D Line** mode) or on the colour normalisation (in **2D Grid** and **2D Contour** modes).
+* **Fit Curves:** In **1D Line** mode, overlay the ``Gaussian fit``, ``d/dx`` or ``d²/dx²`` (labelled ``d ln(y)/dx`` and ``d² ln(y)/dx²`` when fitted with ``log_df=True``) of each selected Y channel that has been fitted. Turning one on switches X to the axis the fit used; fits are hidden if a different X is selected. Derivatives use a second Y axis on the right, and a box lists the fitted parameters (centre, FWHM, height, amplitude, slopes and COM) of each fit shown.
 
 Session Caching & Variable Persistence
 --------------------------------------
@@ -193,12 +199,12 @@ Automatic Caching
 ^^^^^^^^^^^^^^^^^
 
 - **Session ID:** When you launch the client with the ``-s`` flag (e.g., ``sm-bluesky client -b i10 -s my_session``), your session ID is remembered. The next time you launch the client without the ``-s`` flag, it will automatically reconnect to ``my_session``.
-- **Scan Data:** Every time a hardware scan completes, the collected data is automatically saved to a local cache (``~/.sm-bluesky/cache/``). When you restart your client and reconnect to the same session, your previous ``scan_data`` is automatically loaded back into memory, allowing you to instantly run ``plot()`` on older scans.
+- **Scan Data:** Every time a hardware scan completes, the collected record (data, analysis, and metadata) is automatically saved to a local cache (``~/.sm-bluesky/cache/``). When you restart your client and reconnect to the same session, your previous ``scans`` are automatically loaded back into memory, allowing you to instantly run ``plot()`` on older scans.
 
 User Variables
 ^^^^^^^^^^^^^^
 
-There is no easy way to restore the whole namespace as we have active network connections and thread locking is used by the client. Therefore while raw ``scan_data`` is cached automatically, any custom variables or processed data arrays you create must be manually set to be persistent. 
+There is no easy way to restore the whole namespace as we have active network connections and thread locking is used by the client. Therefore while ``scans`` are cached automatically, any custom variables or processed data arrays you create must be manually set to be persistent. 
 
 You can save these across sessions using IPython's built-in ``%store`` magic command:
 
@@ -209,7 +215,7 @@ You can save these across sessions using IPython's built-in ``%store`` magic com
     .. code-block:: python
     
         # Create a variable
-        my_custom_data = scan_data["123"] * 2.5
+        my_custom_data = scans["123"].data["det1"]
         
         # Store it to the local IPython cache
         %store my_custom_data

@@ -1,9 +1,10 @@
 import json
+import math
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -11,7 +12,6 @@ from typing import Any
 
 import click
 import matplotlib.pyplot as plt
-import numpy as np
 from blueapi.client import BlueapiClient
 from blueapi.client.event_bus import AnyEvent
 from blueapi.config import ApplicationConfig
@@ -26,6 +26,7 @@ from sm_bluesky.common.math import (
 )
 
 from .interactive_plot import DEFAULT_CMAP, InteractivePlotWindow
+from .scan_models import POINT_NUMBER, FitSummary, ScanMeta, ScanRecord
 
 
 @dataclass
@@ -33,15 +34,30 @@ class FitResult:
     gaussian: ModelResult
     com: float
     df: DerivativeResult
+    x: str
+    y: str
+    log_df: bool = False
 
 
 @dataclass
 class LastFit:
+    x: str | None = None
+    y: str | None = None
     centre: float | None = None
     com: float | None = None
     max_slope_x: float | None = None
     min_slope_x: float | None = None
     zero_crossing: list[float] | None = None
+
+    def reset(self) -> None:
+        """Clear all fields in place so external references stay valid."""
+        self.x = None
+        self.y = None
+        self.centre = None
+        self.com = None
+        self.max_slope_x = None
+        self.min_slope_x = None
+        self.zero_crossing = None
 
 
 class BlueAPISession:
@@ -49,7 +65,7 @@ class BlueAPISession:
         self, config: ApplicationConfig, instrument_session: str | None = None
     ):
         self.config: ApplicationConfig = config
-        self.data: dict[str, dict[str, list[Any]]] = {}
+        self.scans: dict[str, ScanRecord] = {}
         self.current_scan_id: Any | None = None
         self._active_plot_windows: list[InteractivePlotWindow] = []
         self.auto_analyse: bool = True
@@ -85,30 +101,39 @@ class BlueAPISession:
 
     def _load_scan_cache(self) -> None:
         cache_file = self._get_cache_path()
-        if not cache_file:
-            return
-        if not os.path.exists(cache_file):
+        if not cache_file or not os.path.exists(cache_file):
             return
 
+        n_skipped = 0
         try:
             with open(cache_file) as f:
                 for line in f:
-                    data_chunk = json.loads(line)
-                    self.data.update(data_chunk)
-            if self.data:
-                click.echo(f"Loaded {len(self.data)} previous scans from cache.")
+                    try:
+                        raw = json.loads(line)
+                        scan_id = str(raw["scan_id"])
+                        record = ScanRecord.from_dict(raw)
+                    except (json.JSONDecodeError, KeyError, TypeError, AttributeError):
+                        n_skipped += 1
+                        continue
+                    self.scans[scan_id] = record
         except Exception as e:
             click.echo(f"Warning: Could not read scan cache: {e}")
+            return
+
+        if n_skipped:
+            click.echo(f"Warning: Skipped {n_skipped} unreadable scan cache line(s).")
+        if self.scans:
+            click.echo(f"Loaded {len(self.scans)} previous scans from cache.")
 
     def _save_scan_to_cache(self, scan_id: str) -> None:
         cache_file = self._get_cache_path()
-        if not cache_file or scan_id not in self.data:
+        if not cache_file or scan_id not in self.scans:
             return
 
         try:
+            record = {"scan_id": str(scan_id), **asdict(self.scans[scan_id])}
             with open(cache_file, "a") as f:
-                line = json.dumps({str(scan_id): self.data[scan_id]})
-                f.write(line + "\n")
+                f.write(json.dumps(record) + "\n")
         except Exception as e:
             click.echo(f"Warning: Could not write to scan cache: {e}")
 
@@ -142,7 +167,7 @@ class BlueAPISession:
                 "show_plan": self.print_plans,
                 "dev": self.bc.devices,
                 "show_devices": self.print_devices,
-                "scan_data": self.data,
+                "scans": self.scans,
                 "plot": self.plot,
                 "run": self.run,
                 "fit_scan": self.fit_scan,
@@ -191,7 +216,7 @@ class BlueAPISession:
             if plt.fignum_exists(win.fig.number)
         ]
 
-        window = InteractivePlotWindow(self.data, scan_id, cmap=cmap)
+        window = InteractivePlotWindow(self.scans, scan_id, cmap=cmap)
         self._active_plot_windows.append(window)
 
     def set_fit_axes(
@@ -215,34 +240,125 @@ class BlueAPISession:
     ) -> FitResult:
         """Perform Gaussian fit and Centre of Mass calculation on scan data."""
         if scan_id is None:
-            scan_id = next(reversed(self.data))
-        scan = self.data[str(scan_id)]
-        x_col = x or (self.preferred_x if self.preferred_x in scan else None)
-        y_col = y or (self.preferred_y if self.preferred_y in scan else None)
-        vals = list(scan.values())
-        if len(vals) >= 2:
-            x_data = scan[x_col] if x_col else vals[0]
-            y_data = scan[y_col] if y_col else vals[1]
-        elif len(vals) == 1:
-            y_data = scan[y_col] if y_col else vals[0]
-            x_data = scan[x_col] if x_col else list(range(1, len(y_data) + 1))
-        else:
+            if not self.scans:
+                raise ValueError("No scans available")
+            scan_id = next(reversed(self.scans))
+        scan_id = str(scan_id)
+        x_col, y_cols = self._resolve_fit_axes(scan_id, x, y)
+        result, summary = self._fit(scan_id, x_col, y_cols[0], guess, log_df)
+        self._update_last_fit(summary)
+        self._refresh_plots(update_data=True)
+        return result
+
+    def _resolve_fit_axes(
+        self, scan_id: str, x: str | None, y: str | None
+    ) -> tuple[str, list[str]]:
+        """Guess the x, y channels to fit for a scan."""
+        record = self.scans[scan_id]
+        scan, meta = record.data, record.meta
+        if not scan:
             raise ValueError("Scan has no data")
-        use_log = self.log_df if log_df is None else log_df
-        g_res = fit_gaussian(x_data, y_data, guess)
-        com_res = calculate_com(x_data, y_data)
-        df_res = calculate_derivatives(x_data, y_data, log=use_log)
-        click.echo(
-            f"Fit (scan {scan_id}): centre={g_res.best_values['center']:.4f}, "
-            f"FWHM={g_res.params['fwhm'].value:.4f}, COM={com_res:.4f}, "
-            f"zero_crossing={df_res.zero_crossings}"
+
+        x_col = (
+            x
+            or (self.preferred_x if self.preferred_x in scan else None)
+            or _match_scan_axis(meta.scan_axes, scan)
+            or POINT_NUMBER
         )
-        self.last_fit.centre = float(g_res.best_values["center"])
-        self.last_fit.com = com_res
-        self.last_fit.max_slope_x = df_res.max_slope_x
-        self.last_fit.min_slope_x = df_res.min_slope_x
-        self.last_fit.zero_crossing = df_res.zero_crossings
-        return FitResult(gaussian=g_res, com=com_res, df=df_res)
+
+        if y:
+            y_cols = [y]
+        elif self.preferred_y in scan:
+            y_cols = [str(self.preferred_y)]
+        else:
+            y_cols = [f for f in meta.detector_fields if f in scan and f != x_col] or [
+                k for k in scan if k != x_col and not meta.is_scan_axis(k)
+            ]
+
+        for col in (x_col, *y_cols):
+            if col != POINT_NUMBER and col not in scan:
+                raise ValueError(f"Channel '{col}' not found in scan {scan_id}")
+        if not y_cols:
+            raise ValueError(f"Scan {scan_id} has no channel to fit against {x_col}")
+        return x_col, y_cols
+
+    def _fit(
+        self,
+        scan_id: str,
+        x_col: str,
+        y_col: str,
+        guess: Any | None = None,
+        log_df: bool | None = None,
+    ) -> tuple[FitResult, FitSummary]:
+        """Analyse one channel against one X and store return fit result and summary."""
+        record = self.scans[scan_id]
+        scan = record.data
+        y_data = scan[y_col]
+        x_data = (
+            list(range(1, len(y_data) + 1)) if x_col == POINT_NUMBER else scan[x_col]
+        )
+        n_pts = min(len(x_data), len(y_data))
+        x_data, y_data = x_data[:n_pts], y_data[:n_pts]
+        use_log = self.log_df if log_df is None else log_df
+
+        result = FitResult(
+            gaussian=fit_gaussian(x_data, y_data, guess),
+            com=calculate_com(x_data, y_data),
+            df=calculate_derivatives(x_data, y_data, log=use_log),
+            x=x_col,
+            y=y_col,
+            log_df=use_log,
+        )
+        summary = _to_fit_summary(result)
+        if summary.gaussian or summary.d1 or not math.isnan(summary.com):
+            record.analysis[y_col] = summary
+        else:
+            record.analysis.pop(y_col, None)
+        parts: list[str] = []
+        if summary.gaussian:
+            parts.extend(
+                f"{name}={val:.4f}"
+                for name, val in (
+                    ("centre", summary.centre),
+                    ("FWHM", summary.fwhm),
+                    ("height", summary.height),
+                    ("amplitude", summary.amplitude),
+                )
+                if not math.isnan(val)
+            )
+        if not math.isnan(summary.com):
+            parts.append(f"COM={summary.com:.4f}")
+        parts.append(f"zero_crossing={summary.zero_crossing}")
+        click.echo(f"Fit scan {scan_id} [{y_col} vs {x_col}]: {', '.join(parts)}")
+        return result, summary
+
+    def _update_last_fit(self, summary: FitSummary) -> None:
+        self.last_fit.x = summary.x
+        self.last_fit.y = summary.y
+        self.last_fit.centre = summary.centre
+        self.last_fit.com = summary.com
+        self.last_fit.max_slope_x = summary.max_slope_x
+        self.last_fit.min_slope_x = summary.min_slope_x
+        self.last_fit.zero_crossing = summary.zero_crossing
+
+    def _auto_analyse(self, scan_id: str) -> None:
+        """Fit every Y channel of a finished scan; ``last_fit`` is the first result."""
+        self.last_fit.reset()
+        try:
+            x_col, y_cols = self._resolve_fit_axes(scan_id, None, None)
+        except Exception as e:
+            click.echo(f"Auto-fit failed: {e}")
+            return
+        first: FitSummary | None = None
+        for y_col in y_cols:
+            try:
+                _, summary = self._fit(scan_id, x_col, y_col)
+            except Exception as e:
+                click.echo(f"Auto-fit failed for {y_col}: {e}")
+                continue
+            first = first or summary
+        if first is not None:
+            self._update_last_fit(first)
 
     def print_plans(self) -> None:
         click.echo("\nPlans available:")
@@ -289,20 +405,25 @@ class BlueAPISession:
 
     def _install_callbacks(self) -> None:
         """Install a callback to store the data events locally"""
+        descriptor_streams: dict[str, str] = {}
 
         def feedback(event: AnyEvent) -> None:
 
             match event:
                 case DataEvent(
-                    name="start", doc={"scan_id": scan_id, "uid": uid, "time": time}
+                    name="start",
+                    doc={"scan_id": scan_id, "uid": uid, "time": time} as start_doc,
                 ):
+                    descriptor_streams.clear()
                     scan_id_str = str(scan_id)
                     idx = 1
-                    while scan_id_str in self.data:
+                    while scan_id_str in self.scans:
                         scan_id_str = f"{scan_id}_{idx}"
                         idx += 1
                     self.current_scan_id = scan_id_str
-                    self.data[scan_id_str] = {}
+                    self.scans[scan_id_str] = ScanRecord(
+                        meta=ScanMeta(start=dict(start_doc))
+                    )
 
                     click.echo(
                         f"{self._format_time(time)} -"
@@ -315,7 +436,7 @@ class BlueAPISession:
                         "exit_status": status,
                         "time": time,
                         "uid": uid,
-                    },
+                    } as stop_doc,
                 ):
                     click.echo(
                         f"{self._format_time(time)} -"
@@ -323,43 +444,41 @@ class BlueAPISession:
                         f"uid: {uid}): {status}"
                     )
                     if self.current_scan_id is not None:
+                        self.scans[self.current_scan_id].meta.stop = dict(stop_doc)
                         if self.auto_analyse:
-                            try:
-                                fit_res = self.fit_scan(self.current_scan_id)
-                                scan_entry = self.data[self.current_scan_id]
-                                if fit_res.gaussian.success:
-                                    scan_entry["gaussian"] = (
-                                        fit_res.gaussian.best_fit.tolist()
-                                    )
-                                    scan_entry["centre"] = [
-                                        fit_res.gaussian.best_values["center"]
-                                    ]
-                                if not np.isnan(fit_res.com):
-                                    scan_entry["com"] = [fit_res.com]
-                                if fit_res.df.d1.size > 0:
-                                    scan_entry.update(
-                                        {
-                                            "d1": fit_res.df.d1.tolist(),
-                                            "d2": fit_res.df.d2.tolist(),
-                                            "zero_crossing": fit_res.df.zero_crossings,
-                                            "max_slope_x": [fit_res.df.max_slope_x],
-                                            "min_slope_x": [fit_res.df.min_slope_x],
-                                        }
-                                    )
-
-                            except Exception as e:
-                                click.echo(f"Auto-fit failed: {e}")
+                            self._auto_analyse(self.current_scan_id)
                         self._save_scan_to_cache(str(self.current_scan_id))
                     self.current_scan_id = None
 
+                case DataEvent(name="descriptor", doc=descriptor_doc):
+                    if self.current_scan_id is None:
+                        return
+                    stream = str(descriptor_doc.get("name", "primary"))
+                    if (desc_uid := descriptor_doc.get("uid")) is not None:
+                        descriptor_streams[str(desc_uid)] = stream
+                    self.scans[self.current_scan_id].meta.descriptors[stream] = dict(
+                        descriptor_doc
+                    )
+
                 case DataEvent(
                     name="event",
-                    doc={"seq_num": point, "data": event_data, "time": time},
+                    doc={
+                        "seq_num": point,
+                        "data": event_data,
+                        "time": time,
+                    } as event_doc,
                 ):
                     if self.current_scan_id is None:
                         return
+                    desc_uid = event_doc.get("descriptor")
+                    if (
+                        desc_uid is not None
+                        and descriptor_streams.get(str(desc_uid), "primary")
+                        != "primary"
+                    ):
+                        return
 
-                    scan_data = self.data[self.current_scan_id]
+                    scan_data = self.scans[self.current_scan_id].data
 
                     for device, value in event_data.items():
                         scan_data.setdefault(device, []).append(value)
@@ -375,3 +494,42 @@ class BlueAPISession:
     @staticmethod
     def _format_time(timestamp: int) -> str:
         return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _match_scan_axis(axes: list[str], scan: Mapping[str, Any]) -> str | None:
+    """Return the first scan axis in scan."""
+    for axis in axes:
+        if axis in scan:
+            return axis
+        prefixed = next((k for k in scan if k.startswith(f"{axis}-")), None)
+        if prefixed is not None:
+            return prefixed
+    return None
+
+
+def _get_fit_param(result: ModelResult, name: str) -> float:
+    if not result.success:
+        return float("nan")
+    return float(result.params[name].value)
+
+
+def _to_fit_summary(result: FitResult) -> FitSummary:
+    """Convert a FitResult into a JSON-friendly FitSummary."""
+    g_res = result.gaussian
+    return FitSummary(
+        x=result.x,
+        y=result.y,
+        gaussian=g_res.best_fit.tolist() if g_res.success else [],
+        d1=result.df.d1.tolist(),
+        d2=result.df.d2.tolist(),
+        centre=_get_fit_param(g_res, "center"),
+        fwhm=_get_fit_param(g_res, "fwhm"),
+        height=_get_fit_param(g_res, "height"),
+        amplitude=_get_fit_param(g_res, "amplitude"),
+        sigma=_get_fit_param(g_res, "sigma"),
+        com=float(result.com),
+        zero_crossing=list(result.df.zero_crossings),
+        max_slope_x=float(result.df.max_slope_x),
+        min_slope_x=float(result.df.min_slope_x),
+        log_df=result.log_df,
+    )

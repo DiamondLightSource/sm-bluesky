@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 from lmfit.model import ModelResult
@@ -131,12 +132,71 @@ def fit_gaussian(
     return output
 
 
+def monotonic_segments(
+    x: Sequence[float] | np.ndarray, tolerance: float = 0.5
+) -> list[slice]:
+    """Split the indices of ``x`` into multiple``x`` in single direction moves.
+
+    Direction is considered reversed once ``x`` moves back from its furthest
+    point by more than ``tolerance`` times the median non-zero step.
+
+    Parameters
+    ----------
+    x : Sequence[float] | np.ndarray
+        Independent variable array, e.g. the positions of a loop scan.
+    tolerance : float, optional
+        Reversal threshold as a fraction of the median non-zero step
+        (default 0.5).
+
+    Returns
+    -------
+    list[slice]
+        Consecutive, non-overlapping slices covering ``x``.
+    """
+    x_arr = np.asarray(x, dtype=float)
+    steps = np.abs(np.diff(x_arr))
+    steps = steps[steps > 0]
+    if steps.size == 0:
+        return [slice(0, len(x_arr))]
+    threshold = tolerance * float(np.median(steps))
+
+    bounds = [0]
+    direction = 0.0
+    extreme = 0
+    for i, val in enumerate(x_arr[1:], start=1):
+        delta = val - x_arr[extreme]
+        if delta * direction > 0:
+            extreme = i
+        elif abs(delta) > threshold:
+            if direction:
+                bounds.append(extreme + 1)
+            direction = float(np.sign(delta))
+            extreme = i
+    bounds.append(len(x_arr))
+    return [slice(a, b) for a, b in pairwise(bounds)]
+
+
+def _zero_crossings(x: NDArray[np.float64], d1: NDArray[np.float64]) -> list[float]:
+    crossings = []
+    for i, value in enumerate(d1[:-1]):
+        if value == 0.0:
+            crossings.append(float(x[i]))
+        elif d1[i] * d1[i + 1] < 0:
+            crossings.append(float((x[i] + x[i + 1]) / 2.0))
+    return crossings
+
+
 def calculate_derivatives(
     x: Sequence[float] | np.ndarray,
     y: Sequence[float] | np.ndarray,
     log: bool = False,
 ) -> DerivativeResult:
     """Calculate 1st and 2nd derivatives of (x, y).
+
+    Non-monotonic ``x`` (e.g. a loop scan) is split into runs that move in one
+    direction and each run is differentiated on its own, so no derivative is
+    taken across a turning point. Points in runs shorter than 3 are NaN, as are
+    points where repeated ``x`` values make the gradient undefined.
 
     Parameters
     ----------
@@ -152,32 +212,40 @@ def calculate_derivatives(
     DerivativeResult
         Contains d1 (dy/dx), d2 (d^2y/dx^2), edges and zero_crossings.
     """
+    empty = DerivativeResult(
+        d1=np.array([], dtype=float),
+        d2=np.array([], dtype=float),
+        max_slope_x=float("nan"),
+        min_slope_x=float("nan"),
+        zero_crossings=[],
+    )
     x_arr, y_arr = _get_xy_ndarray(x, y)
     if len(x_arr) < 3 or (log and np.any(y_arr <= 0)):
-        return DerivativeResult(
-            d1=np.array([], dtype=float),
-            d2=np.array([], dtype=float),
-            max_slope_x=float("nan"),
-            min_slope_x=float("nan"),
-            zero_crossings=[],
-        )
+        return empty
     if log:
         y_arr = np.log(y_arr)
-    d1 = np.gradient(y_arr, x_arr, edge_order=1)
-    d2 = np.gradient(d1, x_arr, edge_order=2)
-    max_slope_x = float(x_arr[np.argmax(d1)])
-    min_slope_x = float(x_arr[np.argmin(d1)])
-    zero_crossings = []
-    for i, value in enumerate(d1[:-1]):
-        if value == 0.0:
-            zero_crossings.append(float(x_arr[i]))
-        elif d1[i] * d1[i + 1] < 0:
-            zero_crossings.append(float((x_arr[i] + x_arr[i + 1]) / 2.0))
+    d1 = np.full(len(x_arr), np.nan)
+    d2 = np.full(len(x_arr), np.nan)
+    zero_crossings: list[float] = []
+    for seg in monotonic_segments(x_arr):
+        x_seg = x_arr[seg]
+        if len(x_seg) < 3:
+            continue
+        with np.errstate(divide="ignore", invalid="ignore"):
+            seg_d1 = np.gradient(y_arr[seg], x_seg, edge_order=1)
+            seg_d1[~np.isfinite(seg_d1)] = np.nan
+            seg_d2 = np.gradient(seg_d1, x_seg, edge_order=2)
+            seg_d2[~np.isfinite(seg_d2)] = np.nan
+        d1[seg] = seg_d1
+        d2[seg] = seg_d2
+        zero_crossings.extend(_zero_crossings(x_seg, seg_d1))
+    if np.all(np.isnan(d1)):
+        return empty
 
     return DerivativeResult(
         d1=d1,
         d2=d2,
-        max_slope_x=max_slope_x,
-        min_slope_x=min_slope_x,
+        max_slope_x=float(x_arr[np.nanargmax(d1)]),
+        min_slope_x=float(x_arr[np.nanargmin(d1)]),
         zero_crossings=zero_crossings,
     )
