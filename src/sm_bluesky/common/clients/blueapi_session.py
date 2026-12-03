@@ -36,6 +36,7 @@ class FitResult:
     df: DerivativeResult
     x: str
     y: str
+    log_df: bool = False
 
 
 @dataclass
@@ -306,6 +307,7 @@ class BlueAPISession:
             df=calculate_derivatives(x_data, y_data, log=use_log),
             x=x_col,
             y=y_col,
+            log_df=use_log,
         )
         summary = _to_fit_summary(result)
         if summary.gaussian or summary.d1 or not math.isnan(summary.com):
@@ -403,6 +405,7 @@ class BlueAPISession:
 
     def _install_callbacks(self) -> None:
         """Install a callback to store the data events locally"""
+        descriptor_streams: dict[str, str] = {}
 
         def feedback(event: AnyEvent) -> None:
 
@@ -411,6 +414,7 @@ class BlueAPISession:
                     name="start",
                     doc={"scan_id": scan_id, "uid": uid, "time": time} as start_doc,
                 ):
+                    descriptor_streams.clear()
                     scan_id_str = str(scan_id)
                     idx = 1
                     while scan_id_str in self.scans:
@@ -450,15 +454,28 @@ class BlueAPISession:
                     if self.current_scan_id is None:
                         return
                     stream = str(descriptor_doc.get("name", "primary"))
+                    if (desc_uid := descriptor_doc.get("uid")) is not None:
+                        descriptor_streams[str(desc_uid)] = stream
                     self.scans[self.current_scan_id].meta.descriptors[stream] = dict(
                         descriptor_doc
                     )
 
                 case DataEvent(
                     name="event",
-                    doc={"seq_num": point, "data": event_data, "time": time},
+                    doc={
+                        "seq_num": point,
+                        "data": event_data,
+                        "time": time,
+                    } as event_doc,
                 ):
                     if self.current_scan_id is None:
+                        return
+                    desc_uid = event_doc.get("descriptor")
+                    if (
+                        desc_uid is not None
+                        and descriptor_streams.get(str(desc_uid), "primary")
+                        != "primary"
+                    ):
                         return
 
                     scan_data = self.scans[self.current_scan_id].data
@@ -491,12 +508,9 @@ def _match_scan_axis(axes: list[str], scan: Mapping[str, Any]) -> str | None:
 
 
 def _get_fit_param(result: ModelResult, name: str) -> float:
-    if not result.success or result.params is None:
+    if not result.success:
         return float("nan")
-    param = result.params.get(name)
-    if param is None or param.value is None:
-        return float("nan")
-    return float(param.value)
+    return float(result.params[name].value)
 
 
 def _to_fit_summary(result: FitResult) -> FitSummary:
@@ -517,4 +531,5 @@ def _to_fit_summary(result: FitResult) -> FitSummary:
         zero_crossing=list(result.df.zero_crossings),
         max_slope_x=float(result.df.max_slope_x),
         min_slope_x=float(result.df.min_slope_x),
+        log_df=result.log_df,
     )

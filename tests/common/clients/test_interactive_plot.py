@@ -74,7 +74,7 @@ def grid_window(grid_data: dict[str, ScanRecord]) -> InteractivePlotWindow:
     return win
 
 
-def _summary(y: str = "det", x: str = "field") -> FitSummary:
+def _summary(y: str = "det", x: str = "field", log_df: bool = False) -> FitSummary:
     return FitSummary(
         x=x,
         y=y,
@@ -90,6 +90,7 @@ def _summary(y: str = "det", x: str = "field") -> FitSummary:
         zero_crossing=[0.0],
         max_slope_x=-1.0,
         min_slope_x=1.0,
+        log_df=log_df,
     )
 
 
@@ -124,9 +125,6 @@ def _legend_labels(win: InteractivePlotWindow) -> list[str]:
 def _select_radio(radio, label: str) -> None:
     labels = [t.get_text() for t in radio.labels]
     radio.set_active(labels.index(label))
-
-
-# ── Initialisation & Scan Selection ──────────────────────────────────────────
 
 
 def test_init_defaults(window: InteractivePlotWindow):
@@ -200,9 +198,6 @@ def test_on_scan_toggle(window: InteractivePlotWindow):
     window.on_scan_toggle(None)
 
 
-# ── 1D Plotting & Live Updates ───────────────────────────────────────────────
-
-
 def test_1d_x_selection_and_missing_scan_fallback(window: InteractivePlotWindow):
     _select_radio(window.widgets["radio_x"], "motor1")
     assert window.ax.get_xlabel() == "motor1"
@@ -236,12 +231,22 @@ def test_on_log_toggle(window: InteractivePlotWindow):
     assert window.ax.get_yscale() == "linear"
 
 
-def test_1d_log_scale_non_positive_stays_linear():
+@pytest.mark.parametrize(
+    "y_vals, expected_scale",
+    [
+        ([-5, 0], "linear"),
+        (["Open", "Closed"], "linear"),
+        ([[1.0, 2.0], [3.0, 4.0]], "log"),
+    ],
+    ids=["non_positive", "string_enum", "waveform_2d"],
+)
+def test_1d_non_scalar_and_log_scale_channels(y_vals: list, expected_scale: str):
     win = InteractivePlotWindow(
-        {"1": ScanRecord(data={"y1": [-5, 0], "y2": [-1, -2]})}, initial_scan_id="1"
+        {"1": ScanRecord(data={"y": y_vals})}, initial_scan_id="1"
     )
+    assert len(win.ax.lines) >= 1
     win.on_log_toggle("Log Scale")
-    assert win.ax.get_yscale() == "linear"
+    assert win.ax.get_yscale() == expected_scale
 
 
 def test_update_plot_tracks_scans_fields_and_points(window: InteractivePlotWindow):
@@ -280,9 +285,6 @@ def test_update_plot_closed_figure_noops(window: InteractivePlotWindow):
     with patch.object(window, "draw_plot") as mock_draw:
         window.update_plot()
         mock_draw.assert_not_called()
-
-
-# ── 2D Grid & Contour Modes ──────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -433,21 +435,15 @@ def test_on_mode_change_ignores_same_or_invalid(
         mock_build.assert_not_called()
 
 
-# ── Fit & Derivative Overlays + Default Y Selection ──────────────────────────
-
-
 def test_fit_toggle_and_y_toggle_select_fit_x(fit_window: InteractivePlotWindow):
     assert fit_window.widgets["radio_x"].value_selected == POINT_NUMBER
     fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
     assert fit_window.widgets["radio_x"].value_selected == "field"
     assert np.asarray(fit_window.ax.lines[1].get_xdata()).tolist() == sorted(FIT_X)
-
-    # Switching back to Point number hides fit and shows X-axis hint in title
     _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
     assert len(fit_window.ax.lines) == 1
     assert "select X 'field' to show fits" in fit_window.ax.get_title()
 
-    # Toggling Y channel back on re-selects fitted X when fit overlay is active
     fit_window.active_y_states["det"] = False
     fit_window.on_y_toggle("det")
     assert fit_window.widgets["radio_x"].value_selected == "field"
@@ -462,37 +458,51 @@ def test_fit_toggle_ignores_unknown_labels(
 
 
 @pytest.mark.parametrize(
-    "kind, deriv_visible, expected_legend",
+    "kind, log_df, deriv_visible, expected_legend",
     [
-        (FitCurve.GAUSSIAN, False, "Scan 47: Gaussian fit of det"),
-        (FitCurve.D1, True, "Scan 47: d/dx of det"),
-        (FitCurve.D2, True, "Scan 47: d²/dx² of det"),
+        (FitCurve.GAUSSIAN, False, False, "Scan 47: Gaussian fit of det"),
+        (FitCurve.D1, False, True, "Scan 47: d/dx of det"),
+        (FitCurve.D2, False, True, "Scan 47: d²/dx² of det"),
+        (FitCurve.D1, True, True, "Scan 47: d ln(det)/dx"),
+        (FitCurve.D2, True, True, "Scan 47: d² ln(det)/dx²"),
     ],
-    ids=["gaussian", "d1", "d2"],
+    ids=["gaussian", "d1", "d2", "d1_log", "d2_log"],
 )
 def test_fit_curve_axes_and_legend(
     fit_window: InteractivePlotWindow,
     kind: FitCurve,
+    log_df: bool,
     deriv_visible: bool,
     expected_legend: str,
 ):
+    fit_window.scans_source["47"].analysis["det"] = _summary(log_df=log_df)
     fit_window.on_fit_toggle(kind)
     assert fit_window.ax_deriv.get_visible() is deriv_visible
     assert _legend_labels(fit_window) == ["Scan 47: det", expected_legend]
 
 
 @pytest.mark.parametrize(
-    "kinds, expected",
+    "kinds, log_df, extra_plain_scan, expected",
     [
-        ([FitCurve.D1], "d/d(field)"),
-        ([FitCurve.D2], "d²/d(field)²"),
-        ([FitCurve.D1, FitCurve.D2], "d/d(field), d²/d(field)²"),
+        ([FitCurve.D1], False, False, "d/d(field)"),
+        ([FitCurve.D2], False, False, "d²/d(field)²"),
+        ([FitCurve.D1, FitCurve.D2], False, False, "d/d(field), d²/d(field)²"),
+        ([FitCurve.D1], True, False, "d ln(y)/d(field)"),
+        ([FitCurve.D2], True, False, "d² ln(y)/d(field)²"),
+        ([FitCurve.D1], True, True, "d/d(field), d ln(y)/d(field)"),
     ],
-    ids=["d1", "d2", "both"],
+    ids=["d1", "d2", "both", "d1_log", "d2_log", "mixed_plain_and_log"],
 )
 def test_twin_axis_label(
-    fit_window: InteractivePlotWindow, kinds: list[FitCurve], expected: str
+    fit_window: InteractivePlotWindow,
+    kinds: list[FitCurve],
+    log_df: bool,
+    extra_plain_scan: bool,
+    expected: str,
 ):
+    fit_window.scans_source["47"].analysis["det"] = _summary(log_df=log_df)
+    if extra_plain_scan:
+        fit_window.active_scans.add("48")
     for kind in kinds:
         fit_window.on_fit_toggle(kind)
     assert fit_window.ax_deriv.get_ylabel() == expected
@@ -561,10 +571,16 @@ def test_multi_scan_fits_and_missing_x_fallback(fit_window: InteractivePlotWindo
         "Scan 48: Gaussian fit of det",
     ]
 
-    fit_window.scans_source["48"] = ScanRecord(data={"det": list(FIT_Y)})
+    fit_window.scans_source["48"] = ScanRecord(
+        data={"det": list(FIT_Y), "temp": list(FIT_X)},
+        analysis={"det": _summary(x="temp")},
+    )
     fit_window.draw_plot()
     assert fit_window.ax.get_xlabel() == POINT_NUMBER
     assert "scan 48 missing 'field'; using Point number" in fit_window.ax.get_title()
+
+    _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
+    assert "fits use different X axes: field, temp" in fit_window.ax.get_title()
 
 
 @pytest.mark.parametrize("mode", [PlotMode.GRID_2D, PlotMode.CONTOUR_2D])

@@ -42,6 +42,17 @@ AX_1D = (0.09, 0.10, 0.63, 0.83)
 AX_1D_TWIN = (0.09, 0.10, 0.58, 0.83)
 
 
+def _has_positive_number(values: Any) -> bool:
+    """Return True if values contain at least one positive real number."""
+    if isinstance(values, bool):
+        return False
+    if isinstance(values, int | float | np.number):
+        return bool(values > 0)
+    if isinstance(values, list | tuple | np.ndarray):
+        return any(_has_positive_number(v) for v in values)
+    return False
+
+
 class InteractivePlotWindow:
     """Interactive Matplotlib window for live plotting of 1D and 2D scan data.
 
@@ -165,7 +176,7 @@ class InteractivePlotWindow:
         """Return a sorted list of all data fields across active scans."""
         fields = set()
         for s_id in self.active_scans:
-            fields.update(self.scans_source[s_id].data.keys())
+            fields.update(list(self.scans_source[s_id].data))
         return sorted(fields)
 
     def get_ordered_active_scans(self) -> list[Any]:
@@ -295,7 +306,7 @@ class InteractivePlotWindow:
         records = [self.scans_source[s] for s in self.active_scans]
         metas_with_axes = [r.meta for r in records if r.meta.scan_axes]
 
-        fitted = {f for r in records for f in r.analysis}
+        fitted = {f for r in records for f in list(r.analysis)}
         detectors = {f for r in records for f in r.meta.detector_fields}
         non_axes = {
             f for f in fields if any(not m.is_scan_axis(f) for m in metas_with_axes)
@@ -458,10 +469,6 @@ class InteractivePlotWindow:
 
     def _select_fit_x(self) -> None:
         """Select the fits' X channel when all shown fits share one."""
-        radio = self.widgets.get("radio_x")
-        if radio is None:
-            return
-
         shown_ys = [y for y, active in self.active_y_states.items() if active]
         fit_xs: set[str] = set()
         for s_id in self.active_scans:
@@ -472,7 +479,8 @@ class InteractivePlotWindow:
 
         if len(fit_xs) != 1:
             return
-        fit_x = fit_xs.pop()
+        (fit_x,) = fit_xs
+        radio = self.widgets["radio_x"]
         labels = [t.get_text() for t in radio.labels]
         if fit_x in labels and radio.value_selected != fit_x:
             radio.set_active(labels.index(fit_x))
@@ -549,8 +557,9 @@ class InteractivePlotWindow:
                     continue
                 min_len = min(len(x_vals), len(s_data[y_field]))
                 y_vals = s_data[y_field][:min_len]
-                has_pos = has_pos or any(v > 0 for v in y_vals)
-                (line,) = self.ax.plot(
+                if self.log_scale and not has_pos:
+                    has_pos = _has_positive_number(y_vals)
+                lines = self.ax.plot(
                     x_vals[:min_len],
                     y_vals,
                     marker="o",
@@ -565,7 +574,7 @@ class InteractivePlotWindow:
                 if summary.x != x_choice:
                     other_fit_xs.add(summary.x)
                     continue
-                if self._draw_fit_curves(s_id, summary, x_vals, line.get_color()):
+                if self._draw_fit_curves(s_id, summary, x_vals, lines[0].get_color()):
                     fitted.append((s_id, summary))
 
         self.ax.set_xlabel(x_choice)
@@ -574,8 +583,12 @@ class InteractivePlotWindow:
         if missing_x_scans:
             scans_str = ", ".join(missing_x_scans)
             title += f" (scan {scans_str} missing '{selected_x}'; using {POINT_NUMBER})"
+        elif len(other_fit_xs) == 1:
+            (fit_x,) = other_fit_xs
+            title += f" (select X '{fit_x}' to show fits)"
         elif other_fit_xs:
-            title += f" (select X '{', '.join(sorted(other_fit_xs))}' to show fits)"
+            xs_str = ", ".join(sorted(other_fit_xs))
+            title += f" (fits use different X axes: {xs_str})"
         self.ax.set_title(title)
         self.ax.grid(True)
         self._draw_legend_and_fit_text(x_choice, fitted)
@@ -599,9 +612,19 @@ class InteractivePlotWindow:
                 label=f"Scan {s_id}: Gaussian fit of {summary.y}",
             )
             drawn = True
-        for kind, values, style in (
-            (FitCurve.D1, summary.d1, ":"),
-            (FitCurve.D2, summary.d2, "-."),
+        d1_label = (
+            f"d ln({summary.y})/dx"
+            if summary.log_df
+            else f"{FitCurve.D1} of {summary.y}"
+        )
+        d2_label = (
+            f"d² ln({summary.y})/dx²"
+            if summary.log_df
+            else f"{FitCurve.D2} of {summary.y}"
+        )
+        for kind, values, style, curve_label in (
+            (FitCurve.D1, summary.d1, ":", d1_label),
+            (FitCurve.D2, summary.d2, "-.", d2_label),
         ):
             if not (self.active_fit_states[kind] and values):
                 continue
@@ -613,7 +636,7 @@ class InteractivePlotWindow:
                 linestyle=style,
                 marker=".",
                 color=colour,
-                label=f"Scan {s_id}: {kind} of {summary.y}",
+                label=f"Scan {s_id}: {curve_label}",
             )
             drawn = True
         return drawn
@@ -659,10 +682,17 @@ class InteractivePlotWindow:
         top_ax = self.ax_deriv if self.ax_deriv.get_visible() else self.ax
         self.ax.set_position(AX_1D_TWIN if self.ax_deriv.get_visible() else AX_1D)
         if self.ax_deriv.get_visible():
-            axis_labels = {
-                FitCurve.D1: f"d/d({x_choice})",
-                FitCurve.D2: f"d²/d({x_choice})²",
-            }
+            deriv_fits = [s for _, s in fitted if s.d1 or s.d2]
+            all_log = bool(deriv_fits) and all(s.log_df for s in deriv_fits)
+            any_log = any(s.log_df for s in deriv_fits)
+            if all_log:
+                d1_ax, d2_ax = f"d ln(y)/d({x_choice})", f"d² ln(y)/d({x_choice})²"
+            elif any_log:
+                d1_ax = f"d/d({x_choice}), d ln(y)/d({x_choice})"
+                d2_ax = f"d²/d({x_choice})², d² ln(y)/d({x_choice})²"
+            else:
+                d1_ax, d2_ax = f"d/d({x_choice})", f"d²/d({x_choice})²"
+            axis_labels = {FitCurve.D1: d1_ax, FitCurve.D2: d2_ax}
             self.ax_deriv.set_ylabel(
                 ", ".join(
                     label

@@ -48,7 +48,11 @@ class ScanMeta:
 
     def is_scan_axis(self, name: str) -> bool:
         axes = set(self.scan_axes) | {str(m) for m in self.start.get("motors", [])}
-        return any(name == a or name.startswith(f"{a}-") for a in axes)
+        if name in axes:
+            return True
+        if name in {str(d) for d in self.start.get("detectors", [])}:
+            return False
+        return any(name.startswith(f"{a}-") for a in axes)
 
     @property
     def detector_fields(self) -> list[str]:
@@ -100,6 +104,7 @@ class FitSummary:
     zero_crossing: list[float]
     max_slope_x: float
     min_slope_x: float
+    log_df: bool = False
 
 
 @dataclass

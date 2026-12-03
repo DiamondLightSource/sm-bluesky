@@ -139,7 +139,7 @@ By default (``auto_analyse=True``), ``BlueAPISession`` automatically analyses ea
 * Picks the X axis from the scanned motor (falling back to ``Point number`` when no motor is hinted) and the Y channels from the detector fields of the run's documents.
 * Fits a 1D Gaussian plus linear background to every Y channel against X.
 * Calculates the centre of mass (COM) and 1st/2nd numerical derivatives (``d1``, ``d2``). For loop scans the derivatives are taken separately in each scan direction.
-* Stores one ``FitSummary`` per Y channel in ``scans[scan_id].analysis[y]``, holding the fitted ``x`` and ``y`` names, the curves (``gaussian``, ``d1``, ``d2``) and the parameters (``centre``, ``fwhm``, ``height``, ``amplitude``, ``sigma``, ``com``, ``zero_crossing``, ``max_slope_x``, ``min_slope_x``).
+* Stores one ``FitSummary`` per Y channel in ``scans[scan_id].analysis[y]``, holding the fitted ``x`` and ``y`` names, ``log_df``, the curves (``gaussian``, ``d1``, ``d2``), and the parameters (``centre``, ``fwhm``, ``height``, ``amplitude``, ``sigma``, ``com``, ``zero_crossing``, ``max_slope_x``, ``min_slope_x``).
 * Updates ``last_fit`` from the first Y channel.
 
 You can also configure preferred fit axes or run fits manually on any scan:
@@ -188,7 +188,7 @@ The interactive plot window polls for new data in the background as a scan progr
     * **2D Grid:** Rebin 2D step or fast grid scans into a 2D heatmap (``X``, ``Y``, and colour ``Z``) with a colorbar, automatically falling back to a scatter plot for ungridded points.
     * **2D Contour:** Render filled triangulated contours of ``(X, Y, Z)`` data with a colorbar (falling back to a scatter plot when points are collinear or fewer than three).
 * **Log Scale:** Toggle logarithmic scaling on the Y axis (in **1D Line** mode) or on the colour normalisation (in **2D Grid** and **2D Contour** modes).
-* **Fit Curves:** In **1D Line** mode, overlay the ``Gaussian fit``, ``d/dx`` or ``d²/dx²`` of each selected Y channel that has been fitted. Turning one on switches X to the axis the fit used; fits are hidden if a different X is selected. Derivatives use a second Y axis on the right, and a box lists the fitted parameters (centre, FWHM, height, amplitude, slopes and COM) of each fit shown.
+* **Fit Curves:** In **1D Line** mode, overlay the ``Gaussian fit``, ``d/dx`` or ``d²/dx²`` (labelled ``d ln(y)/dx`` and ``d² ln(y)/dx²`` when fitted with ``log_df=True``) of each selected Y channel that has been fitted. Turning one on switches X to the axis the fit used; fits are hidden if a different X is selected. Derivatives use a second Y axis on the right, and a box lists the fitted parameters (centre, FWHM, height, amplitude, slopes and COM) of each fit shown.
 
 Session Caching & Variable Persistence
 --------------------------------------

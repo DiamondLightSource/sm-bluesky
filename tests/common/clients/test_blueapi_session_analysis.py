@@ -84,20 +84,21 @@ def _start(scan_id: str, hints: dict | None = None, **md: Any) -> DataEvent:
     return DataEvent(name="start", doc=doc, task_id="task")
 
 
-def _descriptor(hints: dict, name: str = "primary") -> DataEvent:
+def _descriptor(hints: dict, name: str = "primary", uid: str = "desc") -> DataEvent:
     return DataEvent(
         name="descriptor",
-        doc={"name": name, "hints": hints, "uid": "desc"},
+        doc={"name": name, "hints": hints, "uid": uid},
         task_id="task",
     )
 
 
-def _event(point: int, data: dict[str, float]) -> DataEvent:
-    return DataEvent(
-        name="event",
-        doc={"seq_num": point, "data": data, "time": point},
-        task_id="task",
-    )
+def _event(
+    point: int, data: dict[str, float], descriptor: str | None = None
+) -> DataEvent:
+    doc: dict[str, Any] = {"seq_num": point, "data": data, "time": point}
+    if descriptor is not None:
+        doc["descriptor"] = descriptor
+    return DataEvent(name="event", doc=doc, task_id="task")
 
 
 def _stop() -> DataEvent:
@@ -123,9 +124,6 @@ def _run_scan(
     for i in range(n_pts):
         callback(_event(i + 1, {k: v[i] for k, v in columns.items()}))
     callback(_stop())
-
-
-# ── Auto-Analysis & Metadata Callbacks ───────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -161,7 +159,6 @@ def test_auto_analyse_uses_hints_and_sets_last_fit(
 
 
 def test_scan_meta_recorded_for_streams(session: BlueAPISession, callback) -> None:
-    # Descriptor outside an active run is ignored
     callback(_descriptor(DESCRIPTOR_HINTS))
     assert session.scans == {}
 
@@ -182,13 +179,22 @@ def test_scan_meta_recorded_for_streams(session: BlueAPISession, callback) -> No
     assert meta.stop == {"exit_status": "success", "time": 20, "uid": "uid"}
 
 
-def test_non_primary_descriptor_stored_without_detector_fields(
-    session: BlueAPISession, callback
-) -> None:
+def test_non_primary_stream_events_ignored(session: BlueAPISession, callback) -> None:
     callback(_start("47", START_HINTS))
-    callback(_descriptor({"baseline_dev": {"fields": ["temp"]}}, name="baseline"))
-    assert "baseline" in session.scans["47"].meta.descriptors
-    assert session.scans["47"].meta.detector_fields == []
+    callback(
+        _descriptor({"motor": {"fields": ["motor-pos"]}}, name="baseline", uid="d-base")
+    )
+    callback(_descriptor(DESCRIPTOR_HINTS, name="primary", uid="d-prim"))
+    callback(_event(1, {"motor-pos": -999.0}, descriptor="d-base"))
+    for i, (x_val, y_val) in enumerate(zip(X_VALS, PEAK, strict=True), start=1):
+        callback(_event(i, {"motor-pos": x_val, "det": y_val}, descriptor="d-prim"))
+    callback(_event(2, {"motor-pos": 999.0}, descriptor="d-base"))
+    callback(_stop())
+
+    record = session.scans["47"]
+    assert "baseline" in record.meta.descriptors
+    assert record.data["motor-pos"] == X_VALS
+    assert record.analysis["det"].centre == pytest.approx(5.0, abs=0.2)
 
 
 def test_auto_analyse_handles_empty_and_partial_failures(
@@ -213,8 +219,6 @@ def test_auto_analyse_handles_empty_and_partial_failures(
     mock_echo.assert_any_call("Auto-fit failed for det: boohoo")
     assert list(session.scans["47"].analysis) == ["fluo"]
     assert session.last_fit.y == "fluo"
-
-    # Subsequent empty scan reports failure and resets last_fit in place
     callback(_start("empty"))
     callback(_stop())
     mock_echo.assert_any_call("Auto-fit failed: Scan has no data")
@@ -227,9 +231,6 @@ def test_auto_analyse_disabled_skips_fit(session: BlueAPISession, callback) -> N
     _run_scan(callback, "off", {"m": X_VALS, "det": PEAK})
     assert session.last_fit == LastFit()
     assert session.scans["off"].analysis == {}
-
-
-# ── Axis Resolution & Manual Fitting ─────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -444,8 +445,6 @@ def test_fit_scan_point_number_and_empty_refit_cleanup(session: BlueAPISession) 
     res = session.fit_scan("one")
     assert res.x == POINT_NUMBER
     assert "det1" in session.scans["one"].analysis
-
-    # Refitting when data has <2 points produces no metrics and clears stale summary
     session.scans["one"].data = {"det1": [5.0]}
     session.fit_scan("one")
     assert "det1" not in session.scans["one"].analysis
@@ -473,9 +472,7 @@ def test_fit_scan_log_df(
     res = session.fit_scan("exp", log_df=call_log_df)
     expected_d1 = pytest.approx([2.0] * len(X_VALS))
     assert (res.df.d1 == expected_d1) is expected_log
-
-
-# ── Scan Cache Round-Trip & Error Handling ───────────────────────────────────
+    assert session.scans["exp"].analysis["det"].log_df is expected_log
 
 
 def test_cache_restores_data_meta_and_analysis(

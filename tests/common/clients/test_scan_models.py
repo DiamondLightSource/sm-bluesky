@@ -49,11 +49,12 @@ def test_scan_meta_scan_axes(doc: dict, primary: dict, expected: list[str]) -> N
         pytest.param("dcm-energy", True, id="prefixed_field"),
         pytest.param("energy", True, id="descriptor_hinted_field"),
         pytest.param("det", False, id="detector"),
+        pytest.param("dcm-diode", False, id="detector_with_motor_prefix"),
     ],
 )
 def test_scan_meta_is_scan_axis(field: str, expected: bool) -> None:
     meta = ScanMeta(
-        start={"motors": ["dcm"], "detectors": ["det"]},
+        start={"motors": ["dcm"], "detectors": ["det", "dcm-diode"]},
         descriptors={"primary": {"hints": {"dcm": {"fields": ["energy"]}}}},
     )
     assert meta.is_scan_axis(field) is expected
