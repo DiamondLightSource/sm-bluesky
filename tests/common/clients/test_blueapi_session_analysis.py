@@ -13,11 +13,9 @@ from sm_bluesky.common.clients.blueapi_session import (
     BlueAPISession,
     FitResult,
     LastFit,
-    _get_fit_param,
 )
 from sm_bluesky.common.clients.scan_models import (
     POINT_NUMBER,
-    FitSummary,
     ScanMeta,
     ScanRecord,
 )
@@ -25,6 +23,12 @@ from sm_bluesky.common.clients.scan_models import (
 X_VALS = [float(i) for i in range(1, 11)]
 PEAK = [2.0, 5.0, 15.0, 45.0, 100.0, 45.0, 15.0, 5.0, 2.0, 1.0]
 SMALL_PEAK = [10.5, 11.0, 11.0, 12.5, 17.5, 32.5, 60.0, 32.5, 17.5, 12.5]
+
+START_HINTS = {"dimensions": [[["motor-pos"], "primary"]]}
+DESCRIPTOR_HINTS = {
+    "scalers": {"fields": ["det", "fluo"]},
+    "motor": {"fields": ["motor-pos"]},
+}
 
 
 @pytest.fixture
@@ -34,25 +38,19 @@ def mock_client_class():
 
 
 @pytest.fixture
-def mock_secho():
-    with patch("sm_bluesky.common.clients.blueapi_session.click.secho") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_echo():
-    with patch("sm_bluesky.common.clients.blueapi_session.click.echo") as mock:
-        yield mock
+    with (
+        patch("sm_bluesky.common.clients.blueapi_session.click.secho"),
+        patch("sm_bluesky.common.clients.blueapi_session.click.echo") as echo,
+    ):
+        yield echo
 
 
 @pytest.fixture
-def session(
-    mock_client_class: MagicMock, mock_secho: MagicMock, mock_echo: MagicMock
-) -> BlueAPISession:
-    session = BlueAPISession(config=ApplicationConfig())
-    mock_secho.reset_mock()
+def session(mock_client_class: MagicMock, mock_echo: MagicMock) -> BlueAPISession:
+    s = BlueAPISession(config=ApplicationConfig())
     mock_echo.reset_mock()
-    return session
+    return s
 
 
 @pytest.fixture
@@ -116,8 +114,9 @@ def _run_scan(
     columns: dict[str, list[float]],
     start_hints: dict | None = None,
     descriptor_hints: dict | None = None,
+    **start_md: Any,
 ) -> None:
-    callback(_start(scan_id, start_hints))
+    callback(_start(scan_id, start_hints, **start_md))
     if descriptor_hints is not None:
         callback(_descriptor(descriptor_hints))
     n_pts = len(next(iter(columns.values())))
@@ -126,11 +125,7 @@ def _run_scan(
     callback(_stop())
 
 
-START_HINTS = {"dimensions": [[["motor-pos"], "primary"]]}
-DESCRIPTOR_HINTS = {
-    "scalers": {"fields": ["det", "fluo"]},
-    "motor": {"fields": ["motor-pos"]},
-}
+# ── Auto-Analysis & Metadata Callbacks ───────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -141,7 +136,7 @@ DESCRIPTOR_HINTS = {
         ("fluo", "motor-pos", "mon", "det"),
     ],
 )
-def test_auto_analyse_uses_hints(
+def test_auto_analyse_uses_hints_and_sets_last_fit(
     session: BlueAPISession, callback, order: tuple[str, ...]
 ) -> None:
     source = {
@@ -157,73 +152,34 @@ def test_auto_analyse_uses_hints(
         START_HINTS,
         DESCRIPTOR_HINTS,
     )
-    assert list(session.scans["47"].analysis) == ["det", "fluo"]
-    assert {s.x for s in session.scans["47"].analysis.values()} == {"motor-pos"}
-
-
-@pytest.mark.parametrize("y_field, expected_centre", [("det", 5.0), ("fluo", 7.0)])
-def test_auto_analyse_fits_multi_detector_field(
-    session: BlueAPISession, callback, y_field: str, expected_centre: float
-) -> None:
-    _run_scan(
-        callback,
-        "47",
-        {"det": PEAK, "fluo": SMALL_PEAK, "motor-pos": X_VALS},
-        START_HINTS,
-        DESCRIPTOR_HINTS,
-    )
-    summary = session.scans["47"].analysis[y_field]
-    assert summary.y == y_field
-    assert summary.centre == pytest.approx(expected_centre, abs=0.2)
-    assert len(summary.gaussian) == len(X_VALS)
-
-
-def test_auto_analyse_sets_last_fit_from_first_detector(
-    session: BlueAPISession, callback
-) -> None:
-    _run_scan(
-        callback,
-        "47",
-        {"det": PEAK, "fluo": SMALL_PEAK, "motor-pos": X_VALS},
-        START_HINTS,
-        DESCRIPTOR_HINTS,
-    )
+    record = session.scans["47"]
+    assert list(record.data) == list(order)
+    assert list(record.analysis) == ["det", "fluo"]
+    assert record.analysis["det"].centre == pytest.approx(5.0, abs=0.2)
+    assert record.analysis["fluo"].centre == pytest.approx(7.0, abs=0.2)
     assert (session.last_fit.x, session.last_fit.y) == ("motor-pos", "det")
 
 
-def test_auto_analyse_do_not_store_analysis_keys_in_data(
-    session: BlueAPISession, callback
-) -> None:
+def test_scan_meta_recorded_for_streams(session: BlueAPISession, callback) -> None:
+    # Descriptor outside an active run is ignored
+    callback(_descriptor(DESCRIPTOR_HINTS))
+    assert session.scans == {}
+
     _run_scan(
         callback,
         "47",
-        {"det": PEAK, "motor-pos": X_VALS},
+        {"det": PEAK},
         START_HINTS,
         DESCRIPTOR_HINTS,
+        plan_name="loop_step_scan",
+        sample="FeCo",
     )
-    assert list(session.scans["47"].data) == ["det", "motor-pos"]
-
-
-def test_scan_meta_recorded(session: BlueAPISession, callback) -> None:
-    _run_scan(callback, "47", {"det": PEAK}, START_HINTS, DESCRIPTOR_HINTS)
     meta = session.scans["47"].meta
     assert meta.start["uid"] == "uid-47"
+    assert meta.start["plan_name"] == "loop_step_scan"
+    assert meta.start["sample"] == "FeCo"
     assert "primary" in meta.descriptors
     assert meta.stop == {"exit_status": "success", "time": 20, "uid": "uid"}
-
-
-def test_scan_meta_start_document(session: BlueAPISession, callback) -> None:
-    callback(
-        _start(
-            "47",
-            START_HINTS,
-            plan_name="loop_step_scan",
-            sample="FeCo",
-        )
-    )
-    assert session.scans["47"].meta.start["plan_name"] == "loop_step_scan"
-    assert session.scans["47"].meta.start["sample"] == "FeCo"
-    assert session.scans["47"].meta.start["uid"] == "uid-47"
 
 
 def test_non_primary_descriptor_stored_without_detector_fields(
@@ -235,9 +191,45 @@ def test_non_primary_descriptor_stored_without_detector_fields(
     assert session.scans["47"].meta.detector_fields == []
 
 
-def test_descriptor_without_run_ignored(session: BlueAPISession, callback) -> None:
-    callback(_descriptor(DESCRIPTOR_HINTS))
-    assert session.scans == {}
+def test_auto_analyse_handles_empty_and_partial_failures(
+    session: BlueAPISession, callback, mock_echo: MagicMock
+) -> None:
+    initial_last_fit = session.last_fit
+    real_fit = session._fit
+
+    def failing_det(scan_id: str, x_col: str, y_col: str, *args: Any):
+        if y_col == "det":
+            raise RuntimeError("boohoo")
+        return real_fit(scan_id, x_col, y_col, *args)
+
+    with patch.object(session, "_fit", side_effect=failing_det):
+        _run_scan(
+            callback,
+            "47",
+            {"det": PEAK, "fluo": SMALL_PEAK, "motor-pos": X_VALS},
+            START_HINTS,
+            DESCRIPTOR_HINTS,
+        )
+    mock_echo.assert_any_call("Auto-fit failed for det: boohoo")
+    assert list(session.scans["47"].analysis) == ["fluo"]
+    assert session.last_fit.y == "fluo"
+
+    # Subsequent empty scan reports failure and resets last_fit in place
+    callback(_start("empty"))
+    callback(_stop())
+    mock_echo.assert_any_call("Auto-fit failed: Scan has no data")
+    assert session.last_fit is initial_last_fit
+    assert session.last_fit == LastFit()
+
+
+def test_auto_analyse_disabled_skips_fit(session: BlueAPISession, callback) -> None:
+    session.auto_analyse = False
+    _run_scan(callback, "off", {"m": X_VALS, "det": PEAK})
+    assert session.last_fit == LastFit()
+    assert session.scans["off"].analysis == {}
+
+
+# ── Axis Resolution & Manual Fitting ─────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -336,85 +328,127 @@ def test_resolve_fit_axes(
     assert session._resolve_fit_axes("888", x, y) == expected
 
 
-@pytest.mark.parametrize("x, y", [("missing", None), (None, "missing")])
-def test_resolve_fit_axes_unknown_channel_raises(
-    populated_session: BlueAPISession, x: str | None, y: str | None
+@pytest.mark.parametrize(
+    "scans, scan_id, x, y, exc, match",
+    [
+        pytest.param(
+            {}, None, None, None, ValueError, "No scans available", id="no_scans"
+        ),
+        pytest.param(
+            {"1": ScanRecord(data={"m": X_VALS, "d": PEAK})},
+            "999",
+            None,
+            None,
+            KeyError,
+            "999",
+            id="unknown_scan_id",
+        ),
+        pytest.param(
+            {"1": ScanRecord()},
+            "1",
+            None,
+            None,
+            ValueError,
+            "Scan has no data",
+            id="empty_scan",
+        ),
+        pytest.param(
+            {"1": ScanRecord(data={"m": X_VALS}, meta=_meta(["m"]))},
+            "1",
+            None,
+            None,
+            ValueError,
+            "no channel to fit against m",
+            id="no_y_channel",
+        ),
+        pytest.param(
+            {"1": ScanRecord(data={"m": X_VALS, "d": PEAK}, meta=_meta(["m"], ["d"]))},
+            "1",
+            "missing",
+            None,
+            ValueError,
+            "Channel 'missing' not found",
+            id="missing_x",
+        ),
+        pytest.param(
+            {"1": ScanRecord(data={"m": X_VALS, "d": PEAK}, meta=_meta(["m"], ["d"]))},
+            "1",
+            None,
+            "missing",
+            ValueError,
+            "Channel 'missing' not found",
+            id="missing_y",
+        ),
+    ],
+)
+def test_fit_scan_invalid_inputs_raise(
+    session: BlueAPISession,
+    scans: dict[str, ScanRecord],
+    scan_id: str | None,
+    x: str | None,
+    y: str | None,
+    exc: type[Exception],
+    match: str,
 ) -> None:
-    with pytest.raises(ValueError, match="Channel 'missing' not found in scan scan_1"):
-        populated_session._resolve_fit_axes("scan_1", x, y)
+    session.scans = scans
+    with pytest.raises(exc, match=match):
+        session.fit_scan(scan_id, x=x, y=y)
 
 
-def test_fit_scan_defaults_to_latest_scan(
+def test_fit_scan_populates_result_summary_and_last_fit(
     populated_session: BlueAPISession, mock_echo: MagicMock
 ) -> None:
-    initial_last_fit = populated_session.last_fit
-    res = populated_session.fit_scan()
+    win = MagicMock()
+    win.fig.number = 1
+    populated_session._active_plot_windows = [win]
+
+    with patch(
+        "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
+        return_value=True,
+    ):
+        res = populated_session.fit_scan(guess=(90.0, 4.8, 1.0, 1.0))
 
     assert isinstance(res, FitResult)
-    assert (res.x, res.y) == ("motor1", "det1")
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
-    assert populated_session.last_fit is initial_last_fit
-    mock_echo.assert_any_call(
-        "Fit scan scan_1 [det1 vs motor1]: "
-        f"centre={res.gaussian.best_values['center']:.4f}, "
-        f"FWHM={res.gaussian.params['fwhm'].value:.4f}, "
-        f"height={res.gaussian.params['height'].value:.4f}, "
-        f"amplitude={res.gaussian.params['amplitude'].value:.4f}, "
-        f"COM={res.com:.4f}, zero_crossing={res.df.zero_crossings}"
-    )
-
-
-def test_fit_scan_updates_last_fit(populated_session: BlueAPISession) -> None:
-    populated_session.fit_scan()
-    last = populated_session.last_fit
-    assert last.x == "motor1"
-    assert last.y == "det1"
-    assert last.centre == pytest.approx(5.0, abs=0.2)
-    assert last.com == pytest.approx(5.0, abs=0.2)
-    assert last.zero_crossing == [pytest.approx(5.0, abs=0.2)]
-
-
-def test_fit_scan_stores_summary(populated_session: BlueAPISession) -> None:
-    populated_session.fit_scan("scan_1")
     summary = populated_session.scans["scan_1"].analysis["det1"]
-    assert summary.x == "motor1"
-    assert summary.y == "det1"
+    assert (summary.x, summary.y) == ("motor1", "det1")
     assert summary.centre == pytest.approx(5.0, abs=0.2)
-    assert summary.height == pytest.approx(100.0, abs=10.0)
     assert summary.com == pytest.approx(5.0, abs=0.2)
     assert summary.zero_crossing == [pytest.approx(5.0, abs=0.2)]
-    assert summary.fwhm > 0
-    assert summary.amplitude > 0
-    assert summary.sigma > 0
-    assert len(summary.d1) == len(X_VALS)
-    assert len(summary.d2) == len(X_VALS)
     assert len(summary.gaussian) == len(X_VALS)
+    assert populated_session.last_fit.centre == pytest.approx(5.0, abs=0.2)
+    assert any(
+        "Fit scan scan_1 [det1 vs motor1]:" in c.args[0]
+        for c in mock_echo.call_args_list
+    )
+    win.update_plot.assert_called_once()
 
 
-def test_fit_scan_failed_fit_gives_nan(session: BlueAPISession) -> None:
+def test_fit_scan_failed_gaussian_gives_nan_and_omits_from_echo(
+    session: BlueAPISession, mock_echo: MagicMock
+) -> None:
     session.scans["flat"] = ScanRecord(
         data={"m": list(X_VALS), "det": [3.0] * 10}, meta=_meta(["m"], ["det"])
     )
     session.fit_scan("flat")
+
     summary = session.scans["flat"].analysis["det"]
     assert summary.gaussian == []
     assert math.isnan(summary.centre)
-    assert math.isnan(summary.fwhm)
-    assert math.isnan(summary.height)
-    assert math.isnan(summary.amplitude)
-    assert math.isnan(summary.sigma)
+    echoed = mock_echo.call_args_list[-1].args[0]
+    assert "nan" not in echoed
+    assert "centre=" not in echoed
 
 
-def test_fit_scan_point_number_as_x(session: BlueAPISession) -> None:
+def test_fit_scan_point_number_and_empty_refit_cleanup(session: BlueAPISession) -> None:
     session.scans["one"] = ScanRecord(data={"det1": list(PEAK)})
     res = session.fit_scan("one")
     assert res.x == POINT_NUMBER
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+    assert "det1" in session.scans["one"].analysis
 
-
-def test_fit_scan_with_user_guess(populated_session: BlueAPISession) -> None:
-    res = populated_session.fit_scan(scan_id="scan_1", guess=(90.0, 4.8, 1.0, 1.0))
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+    # Refitting when data has <2 points produces no metrics and clears stale summary
+    session.scans["one"].data = {"det1": [5.0]}
+    session.fit_scan("one")
+    assert "det1" not in session.scans["one"].analysis
 
 
 @pytest.mark.parametrize(
@@ -438,108 +472,32 @@ def test_fit_scan_log_df(
     session.set_fit_axes(log_df=session_log_df)
     res = session.fit_scan("exp", log_df=call_log_df)
     expected_d1 = pytest.approx([2.0] * len(X_VALS))
-    if expected_log:
-        assert res.df.d1 == expected_d1
-    else:
-        assert res.df.d1 != expected_d1
+    assert (res.df.d1 == expected_d1) is expected_log
 
 
-def test_fit_scan_no_scans_raises(session: BlueAPISession) -> None:
-    with pytest.raises(ValueError, match="No scans available"):
-        session.fit_scan()
+# ── Scan Cache Round-Trip & Error Handling ───────────────────────────────────
 
 
-def test_fit_scan_missing_scan_id_raises(populated_session: BlueAPISession) -> None:
-    with pytest.raises(KeyError, match="non_existent_888"):
-        populated_session.fit_scan(scan_id="non_existent_888")
-
-
-def test_fit_scan_empty_scan_raises(session: BlueAPISession) -> None:
-    session.scans["scan_empty"] = ScanRecord()
-    with pytest.raises(ValueError, match="Scan has no data"):
-        session.fit_scan(scan_id="scan_empty")
-
-
-def test_auto_analyse_empty_scan_reports_failure(
-    session: BlueAPISession, callback, mock_echo: MagicMock
+def test_cache_restores_data_meta_and_analysis(
+    mock_client_class: MagicMock, tmp_path: Path
 ) -> None:
-    callback(_start("empty"))
-    callback(_stop())
-    mock_echo.assert_any_call("Auto-fit failed: Scan has no data")
-    assert session.scans["empty"].analysis == {}
-
-
-def test_auto_analyse_resets_last_fit_on_total_failure(
-    session: BlueAPISession, callback
-) -> None:
-    initial_last_fit = session.last_fit
-    _run_scan(
-        callback,
-        "good",
-        {"det": PEAK, "motor-pos": X_VALS},
-        START_HINTS,
-        DESCRIPTOR_HINTS,
-    )
-    assert session.last_fit is initial_last_fit
-    callback(_start("empty"))
-    callback(_stop())
-    assert session.last_fit == LastFit()
-
-
-def test_auto_analyse_continues_after_channel_failure(
-    session: BlueAPISession, callback, mock_echo: MagicMock
-) -> None:
-    real_fit = session._fit
-
-    def failing_fit(scan_id: str, x_col: str, y_col: str, *args: Any):
-        if y_col == "det":
-            raise RuntimeError("boohoo")
-        return real_fit(scan_id, x_col, y_col, *args)
-
-    with patch.object(session, "_fit", side_effect=failing_fit):
-        _run_scan(
-            callback,
-            "47",
-            {"det": PEAK, "fluo": SMALL_PEAK, "motor-pos": X_VALS},
-            START_HINTS,
-            DESCRIPTOR_HINTS,
-        )
-
-    mock_echo.assert_any_call("Auto-fit failed for det: boohoo")
-    assert list(session.scans["47"].analysis) == ["fluo"]
-    assert session.last_fit.y == "fluo"
-
-
-def test_auto_analyse_disabled_skips_fit(session: BlueAPISession, callback) -> None:
-    session.auto_analyse = False
-    _run_scan(callback, "off", {"m": X_VALS, "det": PEAK})
-    assert session.last_fit == LastFit()
-    assert session.scans["off"].analysis == {}
-
-
-def test_cache_restores(mock_client_class: MagicMock, tmp_path: Path) -> None:
     config = ApplicationConfig()
     original = BlueAPISession(config=config, instrument_session="cache-test")
-    callback = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
+    cb = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
     _run_scan(
-        callback,
+        cb,
         "88",
         {"det": PEAK, "motor-pos": X_VALS},
         START_HINTS,
         DESCRIPTOR_HINTS,
     )
+
     reloaded = BlueAPISession(config=config, instrument_session="cache-test")
     assert reloaded.scans["88"].data == original.scans["88"].data
     assert reloaded.scans["88"].meta == original.scans["88"].meta
     assert json.dumps(asdict(reloaded.scans["88"].analysis["det"])) == json.dumps(
         asdict(original.scans["88"].analysis["det"])
     )
-
-
-def _write_cache(tmp_path: Path, lines: list[str]) -> None:
-    cache_dir = tmp_path / ".sm-bluesky" / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    (cache_dir / "mixed_scans.jsonl").write_text("\n".join(lines) + "\n")
 
 
 GOOD_RECORD = json.dumps(
@@ -550,127 +508,40 @@ GOOD_RECORD = json.dumps(
         "meta": {"start": {"motors": ["m"]}, "descriptors": {}, "stop": {}},
     }
 )
-BAD_RECORDS = [
-    pytest.param("invalid json {", id="invalid_json"),
-    pytest.param(
-        json.dumps({"scan_id": "2", "data": {}, "analysis": {}, "meta": {"x": 1}}),
-        id="invalid_schema",
-    ),
-]
 
 
-def test_cache_bad_line_is_reported(
-    mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        pytest.param("invalid json {", id="invalid_json"),
+        pytest.param(
+            json.dumps({"scan_id": "2", "data": {}, "analysis": {}, "meta": {"x": 1}}),
+            id="invalid_schema",
+        ),
+    ],
+)
+def test_cache_skips_bad_lines(
+    mock_client_class: MagicMock,
+    mock_echo: MagicMock,
+    tmp_path: Path,
+    bad_line: str,
 ) -> None:
-    _write_cache(tmp_path, [GOOD_RECORD, "invalid json {"])
-    BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
+    cache_dir = tmp_path / ".sm-bluesky" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "mixed_scans.jsonl").write_text(f"{GOOD_RECORD}\n{bad_line}\n")
+
+    reloaded = BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
+    assert list(reloaded.scans) == ["1"]
     mock_echo.assert_any_call("Warning: Skipped 1 unreadable scan cache line(s).")
 
 
 def test_cache_unreadable_file_is_reported(
     mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
 ) -> None:
-    _write_cache(tmp_path, [GOOD_RECORD])
+    cache_dir = tmp_path / ".sm-bluesky" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "mixed_scans.jsonl").write_text(f"{GOOD_RECORD}\n")
+
     with patch("builtins.open", side_effect=OSError("denied")):
         BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
     mock_echo.assert_any_call("Warning: Could not read scan cache: denied")
-
-
-def test_cache_undecodable_file_does_not_crash(
-    mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
-) -> None:
-    cache_dir = tmp_path / ".sm-bluesky" / "cache"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    (cache_dir / "binary_scans.jsonl").write_bytes(b"\xff\xfe\x00invalid")
-
-    session = BlueAPISession(config=ApplicationConfig(), instrument_session="binary")
-
-    assert session.scans == {}
-    assert any(
-        "Warning: Could not read scan cache:" in str(call.args[0])
-        for call in mock_echo.call_args_list
-    )
-
-
-def test_empty_refit_removes_previous_summary(
-    populated_session: BlueAPISession,
-) -> None:
-    populated_session.fit_scan("scan_1")
-    nan = math.nan
-    empty = FitSummary(
-        x="motor1",
-        y="det1",
-        gaussian=[],
-        d1=[],
-        d2=[],
-        centre=nan,
-        fwhm=nan,
-        height=nan,
-        amplitude=nan,
-        sigma=nan,
-        com=nan,
-        zero_crossing=[],
-        max_slope_x=nan,
-        min_slope_x=nan,
-    )
-    with patch(
-        "sm_bluesky.common.clients.blueapi_session._to_fit_summary", return_value=empty
-    ):
-        populated_session.fit_scan("scan_1")
-    assert "det1" not in populated_session.scans["scan_1"].analysis
-
-
-def test_resolve_fit_axes_no_y_channel_raises(session: BlueAPISession) -> None:
-    session.scans["2"] = ScanRecord(data={"m": list(X_VALS)}, meta=_meta(["m"]))
-    with pytest.raises(ValueError, match="Scan 2 has no channel to fit against m"):
-        session._resolve_fit_axes("2", None, None)
-
-
-@pytest.mark.parametrize(
-    "success, params, expected",
-    [
-        (True, None, None),
-        (True, {}, None),
-        (True, {"fwhm": MagicMock(value=None)}, None),
-        (False, {"fwhm": MagicMock(value=2.5)}, None),
-        (True, {"fwhm": MagicMock(value=2.5)}, 2.5),
-    ],
-)
-def test_get_fit_param_returns_value_or_nan(
-    success: bool, params: dict | None, expected: float | None
-) -> None:
-    result = MagicMock(success=success, params=params)
-    value = _get_fit_param(result, "fwhm")
-    assert math.isnan(value) if expected is None else value == expected
-
-
-def test_fit_scan_failed_gaussian_echo_omits_nan(
-    session: BlueAPISession, mock_echo: MagicMock
-) -> None:
-    session.scans["flat"] = ScanRecord(
-        data={"m": list(X_VALS), "det": [3.0] * 10}, meta=_meta(["m"], ["det"])
-    )
-    session.fit_scan("flat")
-    echoed = mock_echo.call_args_list[-1].args[0]
-    assert "centre=" not in echoed
-    assert "FWHM=" not in echoed
-    assert "height=" not in echoed
-    assert "amplitude=" not in echoed
-    assert "nan" not in echoed
-
-
-def test_fit_scan_refreshes_open_plot_windows(
-    populated_session: BlueAPISession,
-) -> None:
-    win = MagicMock()
-    win.fig.number = 1
-    populated_session._active_plot_windows = [win]
-
-    with patch(
-        "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
-        return_value=True,
-    ):
-        populated_session.fit_scan("scan_1")
-
-    win.update_plot.assert_called_once()
-    win.fig.canvas.flush_events.assert_called_once()

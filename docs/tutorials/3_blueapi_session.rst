@@ -54,7 +54,7 @@ Once the interactive IPython shell is running, you have access to:
 * ``dev``: A shortcut to access available devices (e.g., ``dev.dcm``).
 * ``show_plan()``: Prints a list of all plans available on the server.
 * ``show_devices()``: Prints a list of all devices available on the server.
-* ``scans``: A dictionary of ``ScanRecord`` with key ``scan_id``, each holding ``data`` (measurments), ``analysis`` (fit summaries keyed by Y channel), and ``meta`` (store the run's ``start``, ``descriptors``, and ``stop`` documents, with ``scan_axes`` and ``detector_fields`` properties).
+* ``scans``: A dictionary of ``ScanRecord`` with key ``scan_id``, each holding ``data`` (measurements), ``analysis`` (fit summaries keyed by Y channel), and ``meta`` (stores the run's ``start``, ``descriptors``, and ``stop`` documents, with ``scan_axes`` and ``detector_fields`` properties).
 * ``plot(scan_id=None, cmap="viridis")``: Opens an interactive visualisation window.
 * ``run(script)``: Executes a Python script inside the active session namespace (a shortcut for ``%run -i <script>``).
 * ``fit_scan(scan_id=None, x=None, y=None, guess=None, log_df=None)``: Performs a 1D Gaussian fit, centre-of-mass (COM) calculation, and derivative on one channel of a scan, and stores the result in ``scans[scan_id].analysis``.

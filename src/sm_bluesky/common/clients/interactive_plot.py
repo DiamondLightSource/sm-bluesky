@@ -811,6 +811,8 @@ class InteractivePlotWindow:
         if fields_changed:
             self._last_seen_fields = current_fields
 
+        # list() snapshots in C, so fits added by the event thread mid-loop
+        # cannot raise "dictionary changed size during iteration".
         current_analysis = tuple(
             (s_id, y_field, id(summary))
             for s_id in self.get_ordered_active_scans()
