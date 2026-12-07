@@ -34,6 +34,9 @@ from sm_bluesky.common.clients.scan_models import FitSummary, ScanMeta, ScanReco
             id="motor_descriptor_hints_over_motor",
         ),
         pytest.param({"motors": ["m1"]}, {}, ["m1"], id="motors_fallback"),
+        pytest.param(
+            {"motors": ["m1"]}, {"hints": None}, ["m1"], id="non_dict_hints_fallback"
+        ),
         pytest.param({}, {}, [], id="empty"),
     ],
 )

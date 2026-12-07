@@ -14,6 +14,7 @@ from sm_bluesky.common.clients.interactive_plot import (
     FitCurve,
     InteractivePlotWindow,
     PlotMode,
+    _has_positive_number,
 )
 from sm_bluesky.common.clients.scan_models import (
     POINT_NUMBER,
@@ -229,6 +230,29 @@ def test_on_log_toggle(window: InteractivePlotWindow):
     window.on_log_toggle("Log Scale")
     assert window.log_scale is False
     assert window.ax.get_yscale() == "linear"
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (True, False),
+        ([True, False], False),
+        ([-3, 0, -0.5], False),
+        (["Open", None], False),
+        ([0, 2.5], True),
+        (np.array([[-1.0, 0.0], [0.0, 3.0]]), True),
+    ],
+    ids=[
+        "bool_scalar",
+        "bool_list",
+        "non_positive",
+        "non_numeric",
+        "positive",
+        "2d_array",
+    ],
+)
+def test_has_positive_number(values, expected: bool):
+    assert _has_positive_number(values) is expected
 
 
 @pytest.mark.parametrize(
@@ -559,6 +583,30 @@ def test_fit_text_box_formats_finite_metrics(fit_data: dict[str, ScanRecord]):
     deriv_text = win.ax_deriv.texts[0].get_text()
     assert "max_slope_x=-1" in deriv_text
     assert "nan" not in deriv_text
+
+
+def test_fit_text_box_omitted_when_all_metrics_nan(fit_data: dict[str, ScanRecord]):
+    nan = float("nan")
+    fit_data["47"].analysis["det"] = FitSummary(
+        x="field",
+        y="det",
+        gaussian=[],
+        d1=[1.0] * len(FIT_Y),
+        d2=[],
+        centre=nan,
+        fwhm=nan,
+        height=nan,
+        amplitude=nan,
+        sigma=nan,
+        com=nan,
+        zero_crossing=[],
+        max_slope_x=nan,
+        min_slope_x=nan,
+    )
+    win = InteractivePlotWindow(fit_data, initial_scan_id="47")
+    win.active_y_states = {"det": True, "field": False, "mon": False}
+    win.on_fit_toggle(FitCurve.D1)
+    assert len(win.ax_deriv.texts) == 0
 
 
 def test_multi_scan_fits_and_missing_x_fallback(fit_window: InteractivePlotWindow):
