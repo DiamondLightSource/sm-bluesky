@@ -195,8 +195,11 @@ def calculate_derivatives(
 
     Non-monotonic ``x`` (e.g. a loop scan) is split into runs that move in one
     direction and each run is differentiated on its own, so no derivative is
-    taken across a turning point. Points in runs shorter than 3 are NaN, as are
-    points where repeated ``x`` values make the gradient undefined.
+    taken across a turning point. Each run after the first is differentiated
+    together with the turning point it starts from, which keeps its value with
+    the earlier run. Runs with fewer than 3 points (counting that turning point)
+    are NaN, as are points where repeated ``x`` values make the gradient
+    undefined.
 
     Parameters
     ----------
@@ -227,18 +230,25 @@ def calculate_derivatives(
     d1 = np.full(len(x_arr), np.nan)
     d2 = np.full(len(x_arr), np.nan)
     zero_crossings: list[float] = []
-    for seg in monotonic_segments(x_arr):
-        x_seg = x_arr[seg]
-        if len(x_seg) < 3:
+    for k, seg in enumerate(monotonic_segments(x_arr)):
+        start = (
+            seg.start - 1
+            if k and x_arr[seg.start] != x_arr[seg.start - 1]
+            else seg.start
+        )
+        span = slice(start, seg.stop)
+        x_span = x_arr[span]
+        if len(x_span) < 3:
             continue
         with np.errstate(divide="ignore", invalid="ignore"):
-            seg_d1 = np.gradient(y_arr[seg], x_seg, edge_order=1)
-            seg_d1[~np.isfinite(seg_d1)] = np.nan
-            seg_d2 = np.gradient(seg_d1, x_seg, edge_order=2)
-            seg_d2[~np.isfinite(seg_d2)] = np.nan
-        d1[seg] = seg_d1
-        d2[seg] = seg_d2
-        zero_crossings.extend(_zero_crossings(x_seg, seg_d1))
+            span_d1 = np.gradient(y_arr[span], x_span, edge_order=1)
+            span_d1[~np.isfinite(span_d1)] = np.nan
+            span_d2 = np.gradient(span_d1, x_span, edge_order=2)
+            span_d2[~np.isfinite(span_d2)] = np.nan
+        own = slice(seg.start - start, None)
+        d1[seg] = span_d1[own]
+        d2[seg] = span_d2[own]
+        zero_crossings.extend(_zero_crossings(x_span, span_d1))
     if np.all(np.isnan(d1)):
         return empty
 

@@ -327,19 +327,72 @@ def test_derivatives_loop_scan_zero_crossings_per_segment() -> None:
     assert res.zero_crossings == pytest.approx([1.0, 1.0], abs=0.1)
 
 
+def test_derivatives_loop_scan_zero_crossing_near_turning_point() -> None:
+    x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 0.0])
+    y = -((x - 3.25) ** 2)
+
+    assert calculate_derivatives(x, y).zero_crossings == pytest.approx([3.5, 3.5])
+
+
+def test_derivatives_repeated_turning_point_has_no_nan() -> None:
+    x = np.array([0.0, 1.0, 2.0, 2.0, 1.0, 0.0])
+    res = calculate_derivatives(x, x**2)
+
+    assert res.d1 == pytest.approx([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
+    assert not np.any(np.isnan(res.d2))
+
+
+def test_derivatives_no_zero_crossing_across_turning_point() -> None:
+    forward = np.arange(6.0)
+    x = np.concatenate([forward, forward[-2::-1]])
+    y = np.concatenate([forward, 10.0 - forward[-2::-1]])
+
+    assert calculate_derivatives(x, y).zero_crossings == []
+
+
 @pytest.mark.parametrize(
-    "x, y, nan_idx",
+    "x, nan_idx",
     [
-        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0], [0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0], []),
-        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0], [0.0, 1.0, 2.0, 3.0, 2.0, 1.0], [4, 5]),
-        ([0.0, 1.0, 2.0, 3.0, 2.0], [0.0, 1.0, 2.0, 3.0, 2.0], [4]),
+        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0, 0.0], []),
+        ([0.0, 1.0, 2.0, 3.0, 2.0, 1.0], []),
+        ([0.0, 1.0, 2.0, 3.0, 2.0], [4]),
+    ],
+    ids=["return_of_three", "return_of_two_plus_apex", "return_of_one_plus_apex"],
+)
+def test_derivatives_short_segment_is_nan(x: list[float], nan_idx: list[int]) -> None:
+    res = calculate_derivatives(x, x)
+    assert [i for i, v in enumerate(res.d1) if np.isnan(v)] == nan_idx
+
+
+@pytest.mark.parametrize(
+    "x, idx, expected",
+    [
+        pytest.param(
+            [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 2.0, 0.0],
+            [9, 10],
+            [4.0, 2.0],
+            id="coarse_return_sweep",
+        ),
+        pytest.param(
+            [0.0, 1.0, 2.0, 3.0, 4.0, 3.0, 2.0, 1.0, 0.0],
+            [5],
+            [6.0],
+            id="first_return_point_central",
+        ),
+        pytest.param(
+            [0.0, 1.0, 2.0, 1.0, 0.0, 1.0, 2.0],
+            [3, 4, 5, 6],
+            [2.0, 1.0, 2.0, 3.0],
+            id="zigzag_later_sweeps",
+        ),
     ],
 )
-def test_derivatives_short_segment_is_nan(
-    x: list[float], y: list[float], nan_idx: list[int]
+def test_derivatives_later_sweeps_include_turning_point(
+    x: list[float], idx: list[int], expected: list[float]
 ) -> None:
-    res = calculate_derivatives(x, y)
-    assert [i for i, v in enumerate(res.d1) if np.isnan(v)] == nan_idx
+    x_arr = np.asarray(x)
+    res = calculate_derivatives(x_arr, x_arr**2)
+    assert res.d1[idx] == pytest.approx(expected)
 
 
 def test_derivatives_all_segments_too_short_returns_empty() -> None:
@@ -356,21 +409,61 @@ def test_derivatives_readback_jitter_has_no_nan() -> None:
     assert not np.any(np.isnan(res.d1))
 
 
-@pytest.mark.parametrize(
-    "y",
-    [
+REPEATED_X_CASES = [
+    pytest.param(
+        [1.0, 2.0, 3.0, 3.0, 4.0, 5.0],
+        [1.0, 2.0, 3.0, 3.0, 4.0, 5.0],
+        [2, 3],
+        (1.0, 1.0),
+        id="middle_zero_over_zero",
+    ),
+    pytest.param(
         [1.0, 2.0, 3.0, 3.0, 4.0, 5.0],
         [0.0, 2.0, 4.0, 10.0, 11.0, 12.0],
-    ],
-    ids=["zero_over_zero", "nonzero_over_zero"],
-)
-def test_derivatives_repeated_x_marks_nan_and_ignores_in_slopes(
-    y: list[float],
-) -> None:
-    x = [1.0, 2.0, 3.0, 3.0, 4.0, 5.0]
-    res = calculate_derivatives(x, y)
+        [2, 3],
+        (1.0, 4.0),
+        id="middle_nonzero_over_zero",
+    ),
+    pytest.param(
+        [1.0, 1.0, 2.0, 3.0, 4.0],
+        [0.0, 1.0, 2.0, 3.0, 4.0],
+        [0, 1],
+        (2.0, 2.0),
+        id="start_of_sweep",
+    ),
+    pytest.param(
+        [0.0, 1.0, 2.0, 3.0, 3.0],
+        [0.0, 2.0, 3.0, 3.5, 9.0],
+        [3, 4],
+        (0.0, 2.0),
+        id="end_of_sweep",
+    ),
+]
 
-    assert not np.any(np.isinf(res.d1))
-    assert not np.any(np.isinf(res.d2))
-    assert np.isnan(res.d1[2]) and np.isnan(res.d1[3])
-    assert np.isfinite(res.max_slope_x) and np.isfinite(res.min_slope_x)
+
+@pytest.mark.parametrize("field", ["d1", "d2"])
+@pytest.mark.parametrize("x, y, nan_idx, slopes", REPEATED_X_CASES)
+def test_derivatives_repeated_x_has_no_inf(
+    x: list[float],
+    y: list[float],
+    nan_idx: list[int],
+    slopes: tuple[float, float],
+    field: str,
+) -> None:
+    assert not np.any(np.isinf(getattr(calculate_derivatives(x, y), field)))
+
+
+@pytest.mark.parametrize("x, y, nan_idx, slopes", REPEATED_X_CASES)
+def test_derivatives_repeated_x_marks_undefined_points_nan(
+    x: list[float], y: list[float], nan_idx: list[int], slopes: tuple[float, float]
+) -> None:
+    res = calculate_derivatives(x, y)
+    assert [i for i, v in enumerate(res.d1) if np.isnan(v)] == nan_idx
+
+
+@pytest.mark.parametrize("x, y, nan_idx, slopes", REPEATED_X_CASES)
+def test_derivatives_repeated_x_slopes_ignore_undefined_points(
+    x: list[float], y: list[float], nan_idx: list[int], slopes: tuple[float, float]
+) -> None:
+    res = calculate_derivatives(x, y)
+    assert (res.max_slope_x, res.min_slope_x) == slopes
