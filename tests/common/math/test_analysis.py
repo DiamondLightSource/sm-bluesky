@@ -334,12 +334,19 @@ def test_derivatives_loop_scan_zero_crossing_near_turning_point() -> None:
     assert calculate_derivatives(x, y).zero_crossings == pytest.approx([3.5, 3.5])
 
 
-def test_derivatives_repeated_turning_point_has_no_nan() -> None:
+def test_derivatives_repeated_turning_point_slopes() -> None:
     x = np.array([0.0, 1.0, 2.0, 2.0, 1.0, 0.0])
     res = calculate_derivatives(x, x**2)
 
     assert res.d1 == pytest.approx([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
-    assert not np.any(np.isnan(res.d2))
+
+
+@pytest.mark.parametrize("field", ["d1", "d2"])
+def test_derivatives_repeated_turning_point_has_no_nan(field: str) -> None:
+    x = np.array([0.0, 1.0, 2.0, 2.0, 1.0, 0.0])
+    res = calculate_derivatives(x, x**2)
+
+    assert not np.any(np.isnan(getattr(res, field)))
 
 
 def test_derivatives_no_zero_crossing_across_turning_point() -> None:

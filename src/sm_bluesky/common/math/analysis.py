@@ -193,13 +193,8 @@ def calculate_derivatives(
 ) -> DerivativeResult:
     """Calculate 1st and 2nd derivatives of (x, y).
 
-    Non-monotonic ``x`` (e.g. a loop scan) is split into runs that move in one
-    direction and each run is differentiated on its own, so no derivative is
-    taken across a turning point. Each run after the first is differentiated
-    together with the turning point it starts from, which keeps its value with
-    the earlier run. Runs with fewer than 3 points (counting that turning point)
-    are NaN, as are points where repeated ``x`` values make the gradient
-    undefined.
+    Multi-direction ``x``is split into mono-1d sweeps where sweep with fewer than
+    3 points and points with repeated ``x`` are NaN.
 
     Parameters
     ----------
