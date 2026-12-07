@@ -68,7 +68,7 @@ def test_fit_gaussian_peaks(
             "slope": 0.1,
         },
     ],
-    ids=["tuple_4", "tuple_5", "dict"],
+    ids=["tuple_without_slope", "tuple_with_slope", "dict_params"],
 )
 def test_fit_gaussian_custom_guess(guess: tuple | dict[str, float]) -> None:
     x0, sigma, amp, intercept = 5.0, 1.2, 80.0, 5.0
@@ -86,7 +86,7 @@ def test_fit_gaussian_custom_guess(guess: tuple | dict[str, float]) -> None:
 def test_fit_gaussian_noisy_data() -> None:
     rng = np.random.default_rng(42)
     x = np.linspace(0, 20, 101)
-    clean_y = 10.0 + 80.0 * np.exp(-((x - 10.0) ** 2) / (2 * 2.0**2))
+    clean_y = _gaussian_curve(x, x0=10.0, sigma=2.0, amplitude=400.0, intercept=10.0)
     y = clean_y + rng.normal(0, 1.5, size=x.shape)
 
     res = fit_gaussian(x, y)
@@ -125,7 +125,7 @@ def test_dimension_mismatch_raises(fn) -> None:
 
 
 @pytest.mark.parametrize(
-    "start, stop, n_pts, x0, sigma, height, baseline, tol",
+    "start, stop, n_pts, x0, sigma, amplitude, baseline, tol",
     [
         (-5.0, 5.0, 101, 0.0, 1.0, 1.0, 0.0, 1e-4),
         (0.0, 20.0, 201, 7.5, 1.5, 10.0, 0.0, 0.05),
@@ -140,19 +140,19 @@ def test_calculate_com_peaks(
     n_pts: int,
     x0: float,
     sigma: float,
-    height: float,
+    amplitude: float,
     baseline: float,
     tol: float,
 ) -> None:
     x = np.linspace(start, stop, n_pts)
-    y = baseline + height * np.exp(-((x - x0) ** 2) / (2 * sigma**2))
+    y = _gaussian_curve(x, x0, sigma, amplitude, baseline)
 
     assert calculate_com(x, y) == pytest.approx(x0, abs=tol)
 
 
 def test_calculate_com_without_baseline_subtraction_is_biased() -> None:
     x = np.linspace(0, 10, 101)
-    y = 50.0 + 25.0 * np.exp(-((x - 4.0) ** 2) / (2 * 0.8**2))
+    y = _gaussian_curve(x, x0=4.0, sigma=0.8, amplitude=25.0, intercept=50.0)
 
     com_sub = calculate_com(x, y, subtract_baseline=True)
     com_raw = calculate_com(x, y, subtract_baseline=False)
@@ -334,19 +334,18 @@ def test_derivatives_loop_scan_zero_crossing_near_turning_point() -> None:
     assert calculate_derivatives(x, y).zero_crossings == pytest.approx([3.5, 3.5])
 
 
-def test_derivatives_repeated_turning_point_slopes() -> None:
+@pytest.mark.parametrize(
+    "field, expected",
+    [
+        ("d1", [1.0, 2.0, 3.0, 3.0, 2.0, 1.0]),
+        ("d2", [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]),
+    ],
+)
+def test_derivatives_repeated_turning_point(field: str, expected: list[float]) -> None:
     x = np.array([0.0, 1.0, 2.0, 2.0, 1.0, 0.0])
     res = calculate_derivatives(x, x**2)
 
-    assert res.d1 == pytest.approx([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
-
-
-@pytest.mark.parametrize("field", ["d1", "d2"])
-def test_derivatives_repeated_turning_point_has_no_nan(field: str) -> None:
-    x = np.array([0.0, 1.0, 2.0, 2.0, 1.0, 0.0])
-    res = calculate_derivatives(x, x**2)
-
-    assert not np.any(np.isnan(getattr(res, field)))
+    assert getattr(res, field) == pytest.approx(expected)
 
 
 def test_derivatives_no_zero_crossing_across_turning_point() -> None:
