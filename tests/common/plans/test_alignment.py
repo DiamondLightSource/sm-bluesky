@@ -6,7 +6,6 @@ import pytest
 from bluesky.run_engine import RunEngine
 from dodal.devices.motors import XYZStage
 from ophyd_async.core import callback_on_mock_put, set_mock_value
-from ophyd_async.epics.motor import Motor
 
 from sm_bluesky.common.math import cal_range_num
 from sm_bluesky.common.plans import (
@@ -15,18 +14,7 @@ from sm_bluesky.common.plans import (
     fast_scan_and_move_fit,
     step_scan_and_move_fit,
 )
-from tests.helpers import FakeDetector, gaussian
-
-
-def move_and_update_detector(motor: Motor, det: FakeDetector, det_values: Mock):
-    """Mock put callback that instantly moves the motor readback to the
-    setpoint and updates the detector with the next value."""
-
-    def _callback(value: float, *_, **__) -> None:
-        set_mock_value(motor.user_readback, value)
-        set_mock_value(det.value, det_values.get())
-
-    return _callback
+from tests.helpers import FakeDetector, gaussian, move_and_update_detector
 
 
 @pytest.mark.parametrize(
