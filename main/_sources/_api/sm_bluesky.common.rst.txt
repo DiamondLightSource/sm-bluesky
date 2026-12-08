@@ -19,7 +19,6 @@
         plan_stubs
         plans
         servers
-        sim_devices
         utils
     
     
