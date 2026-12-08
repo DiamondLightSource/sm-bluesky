@@ -6,7 +6,9 @@ from dataclasses import dataclass
 from typing import Any
 
 import click
+import numpy as np
 from lmfit.model import ModelResult
+from lmfit.models import GaussianModel, LinearModel
 
 from sm_bluesky.common.math import (
     DerivativeResult,
@@ -15,7 +17,7 @@ from sm_bluesky.common.math import (
     fit_gaussian,
 )
 
-from .scan_models import POINT_NUMBER, FitSummary, ScanRecord
+from .scan_models import POINT_NUMBER, FitSummary, ScanMeta, ScanRecord
 
 
 @dataclass
@@ -93,7 +95,12 @@ class ScanFitter:
     def resolve_axes(
         self, scan_id: str, x: str | None = None, y: str | None = None
     ) -> tuple[str, list[str]]:
-        """Resolve X and Y channel names to fit for ``scan_id``."""
+        """Resolve X and Y channel names to fit for ``scan_id``.
+
+        Precedence for both X and Y is: explicit argument > ``set_axes``
+        preference (if present in the scan) > Bluesky metadata hints > fallback
+        (``POINT_NUMBER`` for X; all remaining non-axis channels for Y).
+        """
         record = self.scans[scan_id]
         scan, meta = record.data, record.meta
         if not scan:
@@ -102,7 +109,7 @@ class ScanFitter:
         x_col = (
             x
             or (self.preferred_x if self.preferred_x in scan else None)
-            or _match_scan_axis(meta.scan_axes, scan)
+            or _match_scan_axis(meta, scan)
             or POINT_NUMBER
         )
 
@@ -133,18 +140,39 @@ class ScanFitter:
         """Analyse one Y channel against one X channel and store its summary."""
         record = self.scans[scan_id]
         scan = record.data
-        y_data = scan[y_col]
+        y_data = list(scan[y_col])
         x_data = (
-            list(range(1, len(y_data) + 1)) if x_col == POINT_NUMBER else scan[x_col]
+            list(range(1, len(y_data) + 1))
+            if x_col == POINT_NUMBER
+            else list(scan[x_col])
         )
         n_pts = min(len(x_data), len(y_data))
         x_data, y_data = x_data[:n_pts], y_data[:n_pts]
         use_log = self.log_df if log_df is None else log_df
 
+        try:
+            gaussian = fit_gaussian(x_data, y_data, guess)
+        except Exception:
+            gaussian = _empty_gaussian()
+        try:
+            com = calculate_com(x_data, y_data)
+        except Exception:
+            com = float("nan")
+        try:
+            df = calculate_derivatives(x_data, y_data, log=use_log)
+        except Exception:
+            df = DerivativeResult(
+                d1=np.array([], dtype=float),
+                d2=np.array([], dtype=float),
+                max_slope_x=float("nan"),
+                min_slope_x=float("nan"),
+                zero_crossings=[],
+            )
+
         result = FitResult(
-            gaussian=fit_gaussian(x_data, y_data, guess),
-            com=calculate_com(x_data, y_data),
-            df=calculate_derivatives(x_data, y_data, log=use_log),
+            gaussian=gaussian,
+            com=com,
+            df=df,
             x=x_col,
             y=y_col,
             log_df=use_log,
@@ -177,31 +205,66 @@ class ScanFitter:
         return result
 
     def auto_analyse(self, scan_id: str) -> None:
-        """Fit every resolved Y channel of ``scan_id``; ``last_fit`` gets the first."""
+        """Fit every resolved Y channel of a 1D scan and update ``last_fit``."""
         self.last_fit.reset()
         try:
+            if len(self.scans[scan_id].meta.primary_dimensions) > 1:
+                return
             x_col, y_cols = self.resolve_axes(scan_id)
         except Exception as e:
             click.echo(f"Auto-fit failed: {e}")
             return
-        first: FitSummary | None = None
+        summaries: list[FitSummary] = []
         for y_col in y_cols:
             try:
                 _, summary = self.fit_channel(scan_id, x_col, y_col)
             except Exception as e:
                 click.echo(f"Auto-fit failed for {y_col}: {e}")
                 continue
-            first = first or summary
-        if first is not None:
-            self.last_fit.update(first)
+            summaries.append(summary)
+        chosen = next(
+            (s for s in summaries if s.gaussian),
+            summaries[0] if summaries else None,
+        )
+        if chosen is not None:
+            self.last_fit.update(chosen)
 
 
-def _match_scan_axis(axes: list[str], scan: Mapping[str, Any]) -> str | None:
+def _empty_gaussian() -> ModelResult:
+    model = GaussianModel() + LinearModel()
+    params = model.make_params(
+        amplitude=float("nan"),
+        center=float("nan"),
+        sigma=float("nan"),
+        intercept=float("nan"),
+        slope=float("nan"),
+    )
+    res = ModelResult(model, params)
+    res.success = False
+    res.best_fit = np.array([], dtype=float)
+    res.best_values = params.valuesdict()
+    return res
+
+
+def _match_scan_axis(meta: ScanMeta, scan: Mapping[str, Any]) -> str | None:
     """Return the first scan axis key present in ``scan``."""
+    axes = meta.scan_axes
     for axis in axes:
         if axis in scan:
             return axis
-        prefixed = next((k for k in scan if k.startswith(f"{axis}-")), None)
+    object_keys = meta.descriptors.get("primary", {}).get("object_keys", {})
+    if isinstance(object_keys, dict):
+        for axis in axes:
+            keys = object_keys.get(axis, [])
+            if isinstance(keys, list):
+                matched = next((k for k in keys if k in scan), None)
+                if matched is not None:
+                    return matched
+    for axis in axes:
+        prefixed = next(
+            (k for k in scan if k.startswith(f"{axis}-") and meta.is_scan_axis(k)),
+            None,
+        )
         if prefixed is not None:
             return prefixed
     return None
