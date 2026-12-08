@@ -150,17 +150,24 @@ class ScanFitter:
         x_data, y_data = x_data[:n_pts], y_data[:n_pts]
         use_log = self.log_df if log_df is None else log_df
 
+        errors: list[Exception] = []
         try:
             gaussian = fit_gaussian(x_data, y_data, guess)
-        except Exception:
+        except Exception as e:
+            errors.append(e)
+            click.echo(f"Gaussian fit failed for {y_col}: {e}")
             gaussian = _empty_gaussian()
         try:
             com = calculate_com(x_data, y_data)
-        except Exception:
+        except Exception as e:
+            errors.append(e)
+            click.echo(f"COM calculation failed for {y_col}: {e}")
             com = float("nan")
         try:
             df = calculate_derivatives(x_data, y_data, log=use_log)
-        except Exception:
+        except Exception as e:
+            errors.append(e)
+            click.echo(f"Derivative calculation failed for {y_col}: {e}")
             df = DerivativeResult(
                 d1=np.array([], dtype=float),
                 d2=np.array([], dtype=float),
@@ -180,9 +187,11 @@ class ScanFitter:
         summary = _to_fit_summary(result)
         if summary.gaussian or summary.d1 or not math.isnan(summary.com):
             record.analysis[y_col] = summary
+            click.echo(_format_fit_echo(scan_id, summary))
         else:
             record.analysis.pop(y_col, None)
-        click.echo(_format_fit_echo(scan_id, summary))
+            if len(errors) == 3:
+                raise errors[0]
         return result, summary
 
     def fit_scan(
@@ -201,7 +210,16 @@ class ScanFitter:
         scan_id = str(scan_id)
         x_col, y_cols = self.resolve_axes(scan_id, x, y)
         result, summary = self.fit_channel(scan_id, x_col, y_cols[0], guess, log_df)
-        self.last_fit.update(summary)
+        if not summary.gaussian:
+            for y_col in y_cols[1:]:
+                next_result, next_summary = self.fit_channel(
+                    scan_id, x_col, y_col, guess, log_df
+                )
+                if next_summary.gaussian:
+                    result, summary = next_result, next_summary
+                    break
+        if summary.y in self.scans[scan_id].analysis:
+            self.last_fit.update(summary)
         return result
 
     def auto_analyse(self, scan_id: str) -> None:

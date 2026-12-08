@@ -2,6 +2,7 @@ import math
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
 from sm_bluesky.common.clients.scan_analysis import (
@@ -323,34 +324,109 @@ def test_fit_scan_failed_gaussian_gives_nan_and_omits_from_echo(
     assert "centre=" not in echoed
 
 
+def test_fit_scan_selects_latest_and_accepts_int_id(mock_echo: MagicMock) -> None:
+    sf = ScanFitter(
+        {
+            "1": ScanRecord(
+                data={"m": list(X_VALS), "det": list(PEAK)},
+                meta=_meta(["m"], ["det"]),
+            ),
+            "2": ScanRecord(
+                data={"m": list(X_VALS), "det": list(SMALL_PEAK)},
+                meta=_meta(["m"], ["det"]),
+            ),
+        }
+    )
+
+    sf.fit_scan()
+    assert sf.last_fit.centre == pytest.approx(7.0, abs=0.2)
+
+    sf.fit_scan(1)
+    assert sf.last_fit.centre == pytest.approx(5.0, abs=0.2)
+
+
+@pytest.mark.parametrize(
+    "det_data, fluo_data, expected_y",
+    [
+        pytest.param([3.0] * 10, PEAK, "fluo", id="skips_failed_gaussian"),
+        pytest.param(
+            [3.0] * 10, [4.0] * 10, "det", id="falls_back_to_first_if_all_fail"
+        ),
+    ],
+)
+def test_fit_scan_prefers_successful_gaussian_when_y_omitted(
+    mock_echo: MagicMock,
+    det_data: list[float],
+    fluo_data: list[float],
+    expected_y: str,
+) -> None:
+    sf = ScanFitter(
+        {
+            "1": ScanRecord(
+                data={"m": list(X_VALS), "det": det_data, "fluo": fluo_data},
+                meta=_meta(["m"], ["det", "fluo"]),
+            )
+        }
+    )
+
+    res = sf.fit_scan("1")
+
+    assert res.y == expected_y
+    assert sf.last_fit.y == expected_y
+
+
 def test_fit_scan_point_number_and_empty_refit_cleanup(mock_echo: MagicMock) -> None:
     sf = ScanFitter({"one": ScanRecord(data={"det1": list(PEAK)})})
     res = sf.fit_scan("one")
     assert res.x == POINT_NUMBER
     assert "det1" in sf.scans["one"].analysis
+    previous_centre = sf.last_fit.centre
 
     sf.scans["one"].data = {"det1": [5.0]}
     sf.fit_scan("one")
     assert "det1" not in sf.scans["one"].analysis
+    assert sf.last_fit.centre == previous_centre
+
+
+def test_fit_scan_string_data_raises_without_updating_last_fit(
+    mock_echo: MagicMock,
+) -> None:
+    sf = ScanFitter(
+        {
+            "bad": ScanRecord(
+                data={"m": list(X_VALS), "s": ["a"] * len(X_VALS)},
+                meta=_meta(["m"], ["s"]),
+            )
+        }
+    )
+
+    with pytest.raises(ValueError):
+        sf.fit_scan("bad", y="s")
+
+    assert "s" not in sf.scans["bad"].analysis
+    assert sf.last_fit == LastFit()
 
 
 @pytest.mark.parametrize(
-    "failing_fn, check_failed, check_kept",
+    "failing_fn, expected_msg, check_failed, check_kept",
     [
         pytest.param(
             "fit_gaussian",
+            "Gaussian fit failed for det1: boo",
             lambda s: s.gaussian == [] and math.isnan(s.centre),
             lambda s: not math.isnan(s.com) and bool(s.d1),
             id="gaussian_raises",
         ),
         pytest.param(
             "calculate_com",
+            "COM calculation failed for det1: boo",
             lambda s: math.isnan(s.com),
             lambda s: bool(s.gaussian) and bool(s.d1),
             id="com_raises",
         ),
         pytest.param(
             "calculate_derivatives",
+            "Derivative calculation failed for det1: boo",
             lambda s: s.d1 == [] and math.isnan(s.max_slope_x),
             lambda s: bool(s.gaussian) and not math.isnan(s.com),
             id="derivatives_raises",
@@ -359,19 +435,44 @@ def test_fit_scan_point_number_and_empty_refit_cleanup(mock_echo: MagicMock) -> 
 )
 def test_fit_channel_isolates_step_failures(
     fitter: ScanFitter,
+    mock_echo: MagicMock,
     failing_fn: str,
+    expected_msg: str,
     check_failed: Any,
     check_kept: Any,
 ) -> None:
     with patch(
         f"sm_bluesky.common.clients.scan_analysis.{failing_fn}",
-        side_effect=ValueError("boom"),
+        side_effect=ValueError("boo"),
     ):
         _, summary = fitter.fit_channel("scan_1", "motor1", "det1")
 
     assert check_failed(summary)
     assert check_kept(summary)
     assert fitter.scans["scan_1"].analysis["det1"] is summary
+    mock_echo.assert_any_call(expected_msg)
+
+
+def test_fit_channel_nan_in_y_echoes_and_keeps_derivatives(
+    mock_echo: MagicMock,
+) -> None:
+    y_with_nan = [float("nan"), *PEAK[1:]]
+    sf = ScanFitter(
+        {
+            "nan_y": ScanRecord(
+                data={"m": list(X_VALS), "det": y_with_nan},
+                meta=_meta(["m"], ["det"]),
+            )
+        }
+    )
+
+    _, summary = sf.fit_channel("nan_y", "m", "det")
+
+    assert summary.gaussian == []
+    assert len(summary.d1) == len(X_VALS)
+    assert any(
+        "Gaussian fit failed for det:" in c.args[0] for c in mock_echo.call_args_list
+    )
 
 
 @pytest.mark.parametrize(
@@ -388,18 +489,19 @@ def test_fit_scan_log_df(
     call_log_df: bool | None,
     expected_log: bool,
 ) -> None:
+    y_vals = [math.exp(2.0 * x) for x in X_VALS]
     sf = ScanFitter(
         {
             "exp": ScanRecord(
-                data={"m": list(X_VALS), "det": [math.exp(2.0 * x) for x in X_VALS]},
+                data={"m": list(X_VALS), "det": y_vals},
                 meta=_meta(["m"], ["det"]),
             )
         }
     )
     sf.set_axes(log_df=session_log_df)
     res = sf.fit_scan("exp", log_df=call_log_df)
-    expected_d1 = pytest.approx([2.0] * len(X_VALS))
-    assert (res.df.d1 == expected_d1) is expected_log
+    expected_d1 = [2.0] * len(X_VALS) if expected_log else np.gradient(y_vals, X_VALS)
+    assert res.df.d1 == pytest.approx(expected_d1)
     assert sf.scans["exp"].analysis["det"].log_df is expected_log
 
 
@@ -410,6 +512,7 @@ def test_fit_scan_log_df(
         ("motor-pos", "det", "fluo", "mon"),
         ("fluo", "motor-pos", "mon", "det"),
     ],
+    ids=["det_first", "motor_first", "fluo_first"],
 )
 def test_auto_analyse_fits_all_hinted_detectors(
     mock_echo: MagicMock, order: tuple[str, ...]
