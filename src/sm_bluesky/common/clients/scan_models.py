@@ -36,6 +36,13 @@ def _none_to_nan(value: Any) -> Any:
     return float("nan") if value is None else value
 
 
+def _restore_nan(value: Any) -> Any:
+    """Undo ``_non_finite_to_none`` for data values, including nested lists."""
+    if isinstance(value, list):
+        return [_restore_nan(v) for v in value]
+    return _none_to_nan(value)
+
+
 @dataclass
 class ScanMeta:
     """Bluesky metadata documents collected for a single run.
@@ -204,9 +211,13 @@ class ScanRecord:
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "ScanRecord":
-        """Make ScanRecord from a JSON dictionary."""
+        """Make ScanRecord from a JSON dictionary.
+
+        ``None`` values in ``data`` (written by ``to_dict`` for NaN or infinite
+        readings) are restored as ``NaN``.
+        """
         return cls(
-            data=raw["data"],
+            data={name: _restore_nan(values) for name, values in raw["data"].items()},
             analysis={
                 name: FitSummary.from_dict(summary)
                 for name, summary in raw["analysis"].items()

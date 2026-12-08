@@ -1,4 +1,5 @@
 import json
+import math
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -236,3 +237,34 @@ def test_cache_unreadable_file_is_reported(
     with patch("builtins.open", side_effect=OSError("denied")):
         BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
     mock_echo.assert_any_call("Warning: Could not read scan cache: denied")
+
+
+def test_fit_scan_uses_session_settings(session: BlueAPISession) -> None:
+    for scan_id in ("1", "2"):
+        session.scans[scan_id] = ScanRecord(
+            data={
+                "m": list(X_VALS),
+                "n": list(X_VALS),
+                "det": list(PEAK),
+                "fluo": list(SMALL_PEAK),
+            },
+            meta=ScanMeta(start={"motors": ["m"]}),
+        )
+    session.set_fit_axes(log_df=True)
+    session.fit_scan("1", x="n", y="fluo")
+    summary = session.scans["1"].analysis["fluo"]
+    assert (summary.x, summary.y, summary.log_df) == ("n", "fluo", True)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=["nan", "inf"])
+def test_cache_restores_non_finite_data_as_nan(
+    mock_client_class: MagicMock, mock_echo: MagicMock, value: float
+) -> None:
+    config = ApplicationConfig()
+    BlueAPISession(config=config, instrument_session="non-finite")
+    cb = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
+    det = list(PEAK)
+    det[3] = value
+    _run_scan(cb, "1", {"det": det, "motor-pos": X_VALS}, START_HINTS)
+    reloaded = BlueAPISession(config=config, instrument_session="non-finite")
+    assert math.isnan(reloaded.scans["1"].data["det"][3])
