@@ -3,7 +3,6 @@ import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
@@ -92,9 +91,10 @@ class BlueAPISession:
             return
 
         try:
-            record = {"scan_id": str(scan_id), **asdict(self.scans[scan_id])}
+            record = {"scan_id": str(scan_id), **self.scans[scan_id].to_dict()}
+            line = json.dumps(record, allow_nan=False)
             with open(cache_file, "a") as f:
-                f.write(json.dumps(record) + "\n")
+                f.write(line + "\n")
         except Exception as e:
             click.echo(f"Warning: Could not write to scan cache: {e}")
 
@@ -197,7 +197,7 @@ class BlueAPISession:
         guess: Any | None = None,
         log_df: bool | None = None,
     ) -> FitResult:
-        """Perform Gaussian fit and Centre of Mass calculation on scan data."""
+        """Fit a scan with ``ScanFitter`` and refresh open plots."""
         result = self.fitter.fit_scan(
             scan_id=scan_id, x=x, y=y, guess=guess, log_df=log_df
         )

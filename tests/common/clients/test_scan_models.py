@@ -343,3 +343,20 @@ def test_scan_record_from_dict_invalid_raises(
 ) -> None:
     with pytest.raises(exc):
         ScanRecord.from_dict(raw)
+
+
+@pytest.mark.parametrize(
+    "values, index",
+    [
+        pytest.param([1.0, None], (1,), id="flat"),
+        pytest.param([[1.0, None]], (0, 1), id="nested"),
+    ],
+)
+def test_scan_record_from_dict_restores_nan_in_data(
+    values: list[Any], index: tuple[int, ...]
+) -> None:
+    record = ScanRecord.from_dict({"data": {"d": values}, "analysis": {}, "meta": {}})
+    value: Any = record.data["d"]
+    for i in index:
+        value = value[i]
+    assert math.isnan(value)
