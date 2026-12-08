@@ -22,13 +22,13 @@ _FLOAT_FIELDS = frozenset(
 _FLOAT_LIST_FIELDS = frozenset({"gaussian", "d1", "d2", "zero_crossing"})
 
 
-def _nan_to_none(value: Any) -> Any:
-    if isinstance(value, float) and math.isnan(value):
+def _non_finite_to_none(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     if isinstance(value, list):
-        return [_nan_to_none(v) for v in value]
+        return [_non_finite_to_none(v) for v in value]
     if isinstance(value, dict):
-        return {k: _nan_to_none(v) for k, v in value.items()}
+        return {k: _non_finite_to_none(v) for k, v in value.items()}
     return value
 
 
@@ -82,7 +82,9 @@ class ScanMeta:
             if hint_fields:
                 resolved.extend(hint_fields)
             elif isinstance(obj_fields, list) and obj_fields:
-                resolved.extend(obj_fields)
+                resolved.extend(
+                    sorted(obj_fields, key=lambda k: k.endswith("setpoint"))
+                )
             else:
                 resolved.append(motor)
         return resolved
@@ -125,7 +127,7 @@ class ScanMeta:
                 hint_fields = hint.get("fields", []) if isinstance(hint, dict) else []
                 obj_fields = object_keys.get(det, [])
                 if hint_fields:
-                    candidates.extend(sorted(hint_fields))
+                    candidates.extend(sorted(hint_fields, key=str.casefold))
                 elif isinstance(obj_fields, list) and obj_fields:
                     candidates.extend(obj_fields)
                 else:
@@ -133,7 +135,7 @@ class ScanMeta:
         else:
             for hint in primary_hints.values():
                 if isinstance(hint, dict):
-                    candidates.extend(sorted(hint.get("fields", [])))
+                    candidates.extend(sorted(hint.get("fields", []), key=str.casefold))
 
         seen: set[str] = set()
         fields: list[str] = []
@@ -197,8 +199,8 @@ class ScanRecord:
     meta: ScanMeta = field(default_factory=ScanMeta)
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert to a valid JSON dictionary (encoding ``NaN`` as ``None``)."""
-        return _nan_to_none(asdict(self))
+        """Convert to a JSON-safe dictionary (non-finite floats become ``None``)."""
+        return _non_finite_to_none(asdict(self))
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "ScanRecord":

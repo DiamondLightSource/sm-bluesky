@@ -75,10 +75,10 @@ def test_scan_meta_primary_dimensions(
             {"motors": ["motor"]},
             {
                 "hints": {},
-                "object_keys": {"motor": ["motor_readback", "motor_setpoint"]},
+                "object_keys": {"motor": ["motor_setpoint", "motor_readback"]},
             },
             ["motor_readback", "motor_setpoint"],
-            id="motor_object_keys_fallback",
+            id="motor_object_keys_prefers_non_setpoint",
         ),
         pytest.param({"motors": ["m1"]}, {}, ["m1"], id="motors_fallback"),
         pytest.param(
@@ -169,9 +169,9 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
     [
         pytest.param(
             {},
-            {"hints": {"a": {"fields": ["a2", "a1"]}, "b": {"fields": ["b1"]}}},
-            ["a1", "a2", "b1"],
-            id="primary_hints_sorted_per_device",
+            {"hints": {"a": {"fields": ["Itot", "det"]}, "b": {"fields": ["b1"]}}},
+            ["det", "Itot", "b1"],
+            id="primary_hints_sorted_case_insensitively",
         ),
         pytest.param(
             {"motors": ["dcm"]},
@@ -278,14 +278,14 @@ def test_scan_record_json_round_trip() -> None:
     assert ScanRecord.from_dict(payload) == original
 
 
-def test_scan_record_json_round_trip_with_nan() -> None:
+def test_scan_record_json_round_trip_with_non_finite() -> None:
     nan = float("nan")
     summary = FitSummary(
         x="m1",
         y="det",
         gaussian=[],
-        d1=[1.0, nan, 2.0],
-        d2=[0.0, nan, 0.0],
+        d1=[1.0, nan, float("inf")],
+        d2=[0.0, nan, float("-inf")],
         centre=nan,
         fwhm=nan,
         height=nan,
@@ -303,16 +303,18 @@ def test_scan_record_json_round_trip_with_nan() -> None:
 
     raw_dict = original.to_dict()
     assert raw_dict["analysis"]["det"]["centre"] is None
-    assert raw_dict["analysis"]["det"]["d1"] == [1.0, None, 2.0]
+    assert raw_dict["analysis"]["det"]["d1"] == [1.0, None, None]
+    assert raw_dict["analysis"]["det"]["d2"] == [0.0, None, None]
 
     loaded = ScanRecord.from_dict(json.loads(json.dumps(raw_dict, allow_nan=False)))
     restored = loaded.analysis["det"]
     assert math.isnan(restored.centre)
     assert math.isnan(restored.com)
     assert math.isnan(restored.d1[1])
+    assert math.isnan(restored.d1[2])
     assert math.isnan(restored.d2[1])
+    assert math.isnan(restored.d2[2])
     assert restored.d1[0] == 1.0
-    assert restored.d1[2] == 2.0
 
 
 @pytest.mark.parametrize(
