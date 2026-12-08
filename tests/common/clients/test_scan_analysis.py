@@ -60,22 +60,43 @@ def fitter(mock_echo: MagicMock) -> ScanFitter:
             id="hints_over_key_order",
         ),
         pytest.param(
-            {"det": PEAK, "fluo": SMALL_PEAK, "m": X_VALS},
-            _meta(["m"], ["det"]),
-            "det",
-            "fluo",
-            (None, None),
-            ("det", ["fluo"]),
-            id="args_over_hints",
+            {
+                "hint_x": X_VALS,
+                "pref_x": X_VALS,
+                "arg_x": X_VALS,
+                "hint_y": PEAK,
+                "pref_y": SMALL_PEAK,
+                "arg_y": PEAK,
+            },
+            _meta(["hint_x"], ["hint_y"]),
+            "arg_x",
+            "arg_y",
+            ("pref_x", "pref_y"),
+            ("arg_x", ["arg_y"]),
+            id="args_over_preferences_and_hints",
         ),
         pytest.param(
-            {"det": PEAK, "fluo": SMALL_PEAK, "m": X_VALS},
-            _meta(["m"], ["det"]),
+            {
+                "hint_x": X_VALS,
+                "pref_x": X_VALS,
+                "hint_y": PEAK,
+                "pref_y": SMALL_PEAK,
+            },
+            _meta(["hint_x"], ["hint_y"]),
             None,
             None,
-            ("m", "fluo"),
-            ("m", ["fluo"]),
+            ("pref_x", "pref_y"),
+            ("pref_x", ["pref_y"]),
             id="preferences_over_hints",
+        ),
+        pytest.param(
+            {"hint_x": X_VALS, "hint_y": PEAK},
+            _meta(["hint_x"], ["hint_y"]),
+            None,
+            None,
+            ("absent_x", "absent_y"),
+            ("hint_x", ["hint_y"]),
+            id="absent_preferences_fall_back_to_hints",
         ),
         pytest.param(
             {"m": X_VALS, "a": PEAK, "b": SMALL_PEAK},
@@ -126,6 +147,58 @@ def fitter(mock_echo: MagicMock) -> ScanFitter:
             (None, None),
             ("stage-user_readback", ["det"]),
             id="motor_descriptor_hint_before_setpoint",
+        ),
+        pytest.param(
+            {
+                "stage2-diode-value": PEAK,
+                "diode-value": SMALL_PEAK,
+                "stage2-rbv": X_VALS,
+            },
+            ScanMeta(
+                start={"motors": ["stage2"], "detectors": ["stage2-diode", "diode"]},
+                descriptors={
+                    "primary": {
+                        "object_keys": {
+                            "stage2": ["stage2-rbv"],
+                            "stage2-diode": ["stage2-diode-value"],
+                            "diode": ["diode-value"],
+                        }
+                    }
+                },
+            ),
+            None,
+            None,
+            (None, None),
+            ("stage2-rbv", ["stage2-diode-value", "diode-value"]),
+            id="unhinted_motor_with_prefixed_detector",
+        ),
+        pytest.param(
+            {"stage-rbv": X_VALS, "det": PEAK},
+            ScanMeta(
+                start={"hints": {"dimensions": [[["stage"], "primary"]]}},
+                descriptors={
+                    "primary": {
+                        "hints": {"det": {"fields": ["det"]}},
+                        "object_keys": {"stage": ["stage-rbv"], "det": ["det"]},
+                    }
+                },
+            ),
+            None,
+            None,
+            (None, None),
+            ("stage-rbv", ["det"]),
+            id="dimensions_device_name_resolved_via_object_keys",
+        ),
+        pytest.param(
+            {"stage-diode-value": PEAK, "stage-rbv": X_VALS},
+            ScanMeta(
+                start={"motors": ["stage"], "detectors": ["stage-diode"]},
+            ),
+            None,
+            None,
+            (None, None),
+            ("stage-rbv", ["stage-diode-value"]),
+            id="prefix_fallback_skips_detector_with_motor_prefix",
         ),
     ],
 )
@@ -262,6 +335,46 @@ def test_fit_scan_point_number_and_empty_refit_cleanup(mock_echo: MagicMock) -> 
 
 
 @pytest.mark.parametrize(
+    "failing_fn, check_failed, check_kept",
+    [
+        pytest.param(
+            "fit_gaussian",
+            lambda s: s.gaussian == [] and math.isnan(s.centre),
+            lambda s: not math.isnan(s.com) and bool(s.d1),
+            id="gaussian_raises",
+        ),
+        pytest.param(
+            "calculate_com",
+            lambda s: math.isnan(s.com),
+            lambda s: bool(s.gaussian) and bool(s.d1),
+            id="com_raises",
+        ),
+        pytest.param(
+            "calculate_derivatives",
+            lambda s: s.d1 == [] and math.isnan(s.max_slope_x),
+            lambda s: bool(s.gaussian) and not math.isnan(s.com),
+            id="derivatives_raises",
+        ),
+    ],
+)
+def test_fit_channel_isolates_step_failures(
+    fitter: ScanFitter,
+    failing_fn: str,
+    check_failed: Any,
+    check_kept: Any,
+) -> None:
+    with patch(
+        f"sm_bluesky.common.clients.scan_analysis.{failing_fn}",
+        side_effect=ValueError("boom"),
+    ):
+        _, summary = fitter.fit_channel("scan_1", "motor1", "det1")
+
+    assert check_failed(summary)
+    assert check_kept(summary)
+    assert fitter.scans["scan_1"].analysis["det1"] is summary
+
+
+@pytest.mark.parametrize(
     "session_log_df, call_log_df, expected_log",
     [
         pytest.param(True, None, True, id="default_true"),
@@ -312,7 +425,7 @@ def test_auto_analyse_fits_all_hinted_detectors(
         descriptors={
             "primary": {
                 "hints": {
-                    "scalers": {"fields": ["det", "fluo"]},
+                    "scalers": {"fields": ["fluo", "det"]},
                     "motor": {"fields": ["motor-pos"]},
                 }
             }
@@ -326,6 +439,80 @@ def test_auto_analyse_fits_all_hinted_detectors(
     assert record.analysis["det"].centre == pytest.approx(5.0, abs=0.2)
     assert record.analysis["fluo"].centre == pytest.approx(7.0, abs=0.2)
     assert (sf.last_fit.x, sf.last_fit.y) == ("motor-pos", "det")
+
+
+@pytest.mark.parametrize(
+    "det_data, fluo_data, expected_y",
+    [
+        pytest.param([3.0] * 10, PEAK, "fluo", id="skips_failed_gaussian"),
+        pytest.param(
+            [3.0] * 10, [4.0] * 10, "det", id="falls_back_to_first_if_all_fail"
+        ),
+    ],
+)
+def test_auto_analyse_last_fit_prefers_successful_gaussian(
+    mock_echo: MagicMock,
+    det_data: list[float],
+    fluo_data: list[float],
+    expected_y: str,
+) -> None:
+    sf = ScanFitter(
+        {
+            "1": ScanRecord(
+                data={"m": list(X_VALS), "det": det_data, "fluo": fluo_data},
+                meta=_meta(["m"], ["det", "fluo"]),
+            )
+        }
+    )
+
+    sf.auto_analyse("1")
+
+    assert sf.last_fit.y == expected_y
+
+
+@pytest.mark.parametrize(
+    "dimensions, expected_x, expected_y",
+    [
+        pytest.param(
+            [[["m1"], "primary"], [["m2"], "primary"]],
+            None,
+            None,
+            id="2d_grid_skipped",
+        ),
+        pytest.param(
+            [[["m1", "m2"], "primary"]],
+            "m1",
+            "det",
+            id="1d_multi_motor_fitted",
+        ),
+    ],
+)
+def test_auto_analyse_dimension_handling(
+    mock_echo: MagicMock,
+    dimensions: list[Any],
+    expected_x: str | None,
+    expected_y: str | None,
+) -> None:
+    meta = ScanMeta(
+        start={
+            "hints": {"dimensions": dimensions},
+            "motors": ["m1", "m2"],
+            "detectors": ["det"],
+        }
+    )
+    sf = ScanFitter(
+        {
+            "scan": ScanRecord(
+                data={"m1": list(X_VALS), "m2": list(X_VALS), "det": list(PEAK)},
+                meta=meta,
+            )
+        }
+    )
+
+    sf.auto_analyse("scan")
+
+    assert (sf.last_fit.x, sf.last_fit.y) == (expected_x, expected_y)
+    assert bool(sf.scans["scan"].analysis) is (expected_y is not None)
 
 
 def test_auto_analyse_handles_partial_and_empty_failures(
