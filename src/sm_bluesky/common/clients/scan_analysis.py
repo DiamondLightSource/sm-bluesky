@@ -209,15 +209,23 @@ class ScanFitter:
             scan_id = next(reversed(self.scans))
         scan_id = str(scan_id)
         x_col, y_cols = self.resolve_axes(scan_id, x, y)
-        result, summary = self.fit_channel(scan_id, x_col, y_cols[0], guess, log_df)
-        if not summary.gaussian:
-            for y_col in y_cols[1:]:
-                next_result, next_summary = self.fit_channel(
-                    scan_id, x_col, y_col, guess, log_df
-                )
-                if next_summary.gaussian:
-                    result, summary = next_result, next_summary
+        first_error: Exception | None = None
+        chosen: tuple[FitResult, FitSummary] | None = None
+        for y_col in y_cols:
+            try:
+                res, summary = self.fit_channel(scan_id, x_col, y_col, guess, log_df)
+            except Exception as e:
+                first_error = first_error or e
+                if len(y_cols) > 1:
+                    click.echo(f"Skipping {y_col}: {e}")
+                continue
+            if chosen is None or summary.gaussian:
+                chosen = (res, summary)
+                if summary.gaussian:
                     break
+        if chosen is None:
+            raise first_error or ValueError(f"Scan {scan_id} has no fittable channel")
+        result, summary = chosen
         if summary.y in self.scans[scan_id].analysis:
             self.last_fit.update(summary)
         return result

@@ -375,6 +375,39 @@ def test_fit_scan_prefers_successful_gaussian_when_y_omitted(
     assert sf.last_fit.y == expected_y
 
 
+FALLBACK_PAST_RAISING_CHANNEL = [
+    pytest.param({"a": [3.0] * 10, "b": ["OPEN"] * 10}, "a", id="no_channel_fits"),
+    pytest.param(
+        {"a": [3.0] * 10, "b": ["OPEN"] * 10, "c": PEAK},
+        "c",
+        id="later_channel_fits",
+    ),
+    pytest.param({"b": ["OPEN"] * 10, "c": PEAK}, "c", id="first_channel_raises"),
+]
+
+
+def _fit_past_raising_channel(channels: dict[str, list[Any]]) -> ScanFitter:
+    data: dict[str, list[Any]] = {"m": list(X_VALS), **channels}
+    sf = ScanFitter({"1": ScanRecord(data=data, meta=_meta(["m"], list(channels)))})
+    sf.fit_scan("1")
+    return sf
+
+
+@pytest.mark.parametrize("channels, expected_y", FALLBACK_PAST_RAISING_CHANNEL)
+def test_fit_scan_fallback_skips_channel_that_raises(
+    mock_echo: MagicMock, channels: dict[str, list[Any]], expected_y: str
+) -> None:
+    assert _fit_past_raising_channel(channels).last_fit.y == expected_y
+
+
+@pytest.mark.parametrize("channels, expected_y", FALLBACK_PAST_RAISING_CHANNEL)
+def test_fit_scan_fallback_reports_skipped_channel(
+    mock_echo: MagicMock, channels: dict[str, list[Any]], expected_y: str
+) -> None:
+    _fit_past_raising_channel(channels)
+    assert any(c.args[0].startswith("Skipping b:") for c in mock_echo.call_args_list)
+
+
 def test_fit_scan_point_number_and_empty_refit_cleanup(mock_echo: MagicMock) -> None:
     sf = ScanFitter({"one": ScanRecord(data={"det1": list(PEAK)})})
     res = sf.fit_scan("one")
