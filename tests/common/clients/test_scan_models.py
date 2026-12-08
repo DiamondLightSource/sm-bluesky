@@ -1,9 +1,42 @@
-from dataclasses import asdict
+import json
+import math
 from typing import Any
 
 import pytest
 
 from sm_bluesky.common.clients.scan_models import FitSummary, ScanMeta, ScanRecord
+
+
+@pytest.mark.parametrize(
+    "start, expected",
+    [
+        pytest.param(
+            {"hints": {"dimensions": [[["m1"], "primary"]]}},
+            [["m1"]],
+            id="1d_scan",
+        ),
+        pytest.param(
+            {"hints": {"dimensions": [[["m1", "m2"], "primary"]]}},
+            [["m1", "m2"]],
+            id="1d_multi_motor_scan",
+        ),
+        pytest.param(
+            {"hints": {"dimensions": [[["m1"], "primary"], [["m2"], "primary"]]}},
+            [["m1"], ["m2"]],
+            id="2d_grid_scan",
+        ),
+        pytest.param(
+            {"hints": {"dimensions": [[["t"], "baseline"], [["m1"], "primary"]]}},
+            [["m1"]],
+            id="baseline_ignored",
+        ),
+        pytest.param({}, [], id="empty"),
+    ],
+)
+def test_scan_meta_primary_dimensions(
+    start: dict[str, Any], expected: list[list[str]]
+) -> None:
+    assert ScanMeta(start=start).primary_dimensions == expected
 
 
 @pytest.mark.parametrize(
@@ -29,9 +62,23 @@ from sm_bluesky.common.clients.scan_models import FitSummary, ScanMeta, ScanReco
         ),
         pytest.param(
             {"motors": ["stage"]},
-            {"hints": {"stage": {"fields": ["stage-user_readback"]}}},
+            {
+                "hints": {"stage": {"fields": ["stage-user_readback"]}},
+                "object_keys": {
+                    "stage": ["stage-user_setpoint", "stage-user_readback"]
+                },
+            },
             ["stage-user_readback"],
-            id="motor_descriptor_hints_over_motor",
+            id="motor_descriptor_hints_over_object_keys",
+        ),
+        pytest.param(
+            {"motors": ["motor"]},
+            {
+                "hints": {},
+                "object_keys": {"motor": ["motor_readback", "motor_setpoint"]},
+            },
+            ["motor_readback", "motor_setpoint"],
+            id="motor_object_keys_fallback",
         ),
         pytest.param({"motors": ["m1"]}, {}, ["m1"], id="motors_fallback"),
         pytest.param(
@@ -52,13 +99,67 @@ def test_scan_meta_scan_axes(doc: dict, primary: dict, expected: list[str]) -> N
         pytest.param("dcm-energy", True, id="prefixed_field"),
         pytest.param("energy", True, id="descriptor_hinted_field"),
         pytest.param("det", False, id="detector"),
-        pytest.param("dcm-diode", False, id="detector_with_motor_prefix"),
+        pytest.param("dcm-diode", False, id="detector_device_with_motor_prefix"),
+        pytest.param("dcm-diode-value", False, id="detector_key_with_motor_prefix"),
     ],
 )
-def test_scan_meta_is_scan_axis(field: str, expected: bool) -> None:
+def test_scan_meta_is_scan_axis_without_object_keys(field: str, expected: bool) -> None:
     meta = ScanMeta(
         start={"motors": ["dcm"], "detectors": ["det", "dcm-diode"]},
         descriptors={"primary": {"hints": {"dcm": {"fields": ["energy"]}}}},
+    )
+    assert meta.is_scan_axis(field) is expected
+
+
+@pytest.mark.parametrize(
+    "field, expected",
+    [
+        pytest.param("stage-user_readback", True, id="motor_readback"),
+        pytest.param("stage_setpoint", True, id="ophyd_underscore_setpoint"),
+        pytest.param("stage-diode-value", False, id="detector_key_with_motor_prefix"),
+        pytest.param("diode-value", False, id="other_detector_key"),
+    ],
+)
+def test_scan_meta_is_scan_axis_with_object_keys(field: str, expected: bool) -> None:
+    meta = ScanMeta(
+        start={
+            "hints": {"dimensions": [[["stage-user_readback"], "primary"]]},
+            "motors": ["stage"],
+            "detectors": ["stage-diode", "diode"],
+        },
+        descriptors={
+            "primary": {
+                "object_keys": {
+                    "stage": ["stage-user_readback", "stage_setpoint"],
+                    "stage-diode": ["stage-diode-value"],
+                    "diode": ["diode-value"],
+                }
+            }
+        },
+    )
+    assert meta.is_scan_axis(field) is expected
+
+
+@pytest.mark.parametrize(
+    "field, expected",
+    [
+        pytest.param("m1-sp", True, id="sibling_motor_key"),
+        pytest.param("m1-diode-value", False, id="prefixed_detector_key"),
+    ],
+)
+def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
+    field: str, expected: bool
+) -> None:
+    meta = ScanMeta(
+        start={"hints": {"dimensions": [[["m1-rbv"], "primary"]]}},
+        descriptors={
+            "primary": {
+                "object_keys": {
+                    "m1": ["m1-rbv", "m1-sp"],
+                    "m1-diode": ["m1-diode-value"],
+                }
+            }
+        },
     )
     assert meta.is_scan_axis(field) is expected
 
@@ -68,9 +169,9 @@ def test_scan_meta_is_scan_axis(field: str, expected: bool) -> None:
     [
         pytest.param(
             {},
-            {"hints": {"a": {"fields": ["a1", "a2"]}, "b": {"fields": ["b1"]}}},
+            {"hints": {"a": {"fields": ["a2", "a1"]}, "b": {"fields": ["b1"]}}},
             ["a1", "a2", "b1"],
-            id="primary_hints",
+            id="primary_hints_sorted_per_device",
         ),
         pytest.param(
             {"motors": ["dcm"]},
@@ -94,10 +195,45 @@ def test_scan_meta_is_scan_axis(field: str, expected: bool) -> None:
             id="object_keys_fallback",
         ),
         pytest.param(
+            {"motors": ["m1"], "detectors": ["diode", "ring_current"]},
+            {
+                "hints": {"diode": {"fields": ["diode-val"]}},
+                "object_keys": {
+                    "diode": ["diode-val"],
+                    "ring_current": ["ring_current-val"],
+                    "m1": ["m1-rbv"],
+                },
+            },
+            ["diode-val", "ring_current-val"],
+            id="mixed_hinted_and_unhinted_detectors",
+        ),
+        pytest.param(
+            {"motors": ["stage"], "detectors": ["stage-diode", "diode"]},
+            {
+                "hints": {
+                    "stage-diode": {"fields": ["stage-diode-value"]},
+                    "diode": {"fields": ["diode-value"]},
+                },
+                "object_keys": {
+                    "stage": ["stage-rbv"],
+                    "stage-diode": ["stage-diode-value"],
+                    "diode": ["diode-value"],
+                },
+            },
+            ["stage-diode-value", "diode-value"],
+            id="detector_named_after_motor_kept",
+        ),
+        pytest.param(
             {"motors": ["m1"], "detectors": ["det1", "m1"]},
             {},
             ["det1"],
             id="start_detectors_fallback",
+        ),
+        pytest.param(
+            {"detectors": ["det1", "det1"]},
+            {"hints": {"det1": {"fields": ["val"]}}},
+            ["val"],
+            id="duplicate_fields_deduplicated",
         ),
         pytest.param({}, {"hints": {"a": {}}}, [], id="empty_device_hint"),
         pytest.param({}, {"hints": {"a": "junk"}}, [], id="invalid_hint_shape"),
@@ -111,7 +247,7 @@ def test_scan_meta_detector_fields(
     assert ScanMeta(start=start, descriptors=descriptors).detector_fields == expected
 
 
-def test_scan_record_from_dict_round_trip() -> None:
+def test_scan_record_json_round_trip() -> None:
     summary = FitSummary(
         x="m1",
         y="det",
@@ -138,7 +274,45 @@ def test_scan_record_from_dict_round_trip() -> None:
         ),
     )
 
-    assert ScanRecord.from_dict(asdict(original)) == original
+    payload = json.loads(json.dumps(original.to_dict(), allow_nan=False))
+    assert ScanRecord.from_dict(payload) == original
+
+
+def test_scan_record_json_round_trip_with_nan() -> None:
+    nan = float("nan")
+    summary = FitSummary(
+        x="m1",
+        y="det",
+        gaussian=[],
+        d1=[1.0, nan, 2.0],
+        d2=[0.0, nan, 0.0],
+        centre=nan,
+        fwhm=nan,
+        height=nan,
+        amplitude=nan,
+        sigma=nan,
+        com=nan,
+        zero_crossing=[],
+        max_slope_x=nan,
+        min_slope_x=nan,
+    )
+    original = ScanRecord(
+        data={"m1": [1.0, 2.0, 3.0], "det": [1.0, 2.0, 3.0]},
+        analysis={"det": summary},
+    )
+
+    raw_dict = original.to_dict()
+    assert raw_dict["analysis"]["det"]["centre"] is None
+    assert raw_dict["analysis"]["det"]["d1"] == [1.0, None, 2.0]
+
+    loaded = ScanRecord.from_dict(json.loads(json.dumps(raw_dict, allow_nan=False)))
+    restored = loaded.analysis["det"]
+    assert math.isnan(restored.centre)
+    assert math.isnan(restored.com)
+    assert math.isnan(restored.d1[1])
+    assert math.isnan(restored.d2[1])
+    assert restored.d1[0] == 1.0
+    assert restored.d1[2] == 2.0
 
 
 @pytest.mark.parametrize(
