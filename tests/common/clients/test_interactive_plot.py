@@ -658,3 +658,48 @@ def test_fits_on_different_x_explained(fit_window: InteractivePlotWindow):
     fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
     _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
     assert "fits use different X axes: field, temp" in fit_window.ax.get_title()
+
+
+@pytest.mark.parametrize("method", ["on_scan_toggle", "submit_scan"])
+def test_switching_scan_with_fit_enabled_selects_new_fit_x(
+    fit_window: InteractivePlotWindow, method: str
+):
+    fit_window.scans_source["48"] = ScanRecord(
+        data={"det": list(FIT_Y), "temp": list(FIT_X)},
+        analysis={"det": _summary(x="temp")},
+    )
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    fit_window.on_scan_toggle("47")
+    getattr(fit_window, method)("48")
+    assert fit_window.widgets["radio_x"].value_selected == "temp"
+
+
+@pytest.fixture
+def manual_x_window(fit_window: InteractivePlotWindow) -> InteractivePlotWindow:
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
+    return fit_window
+
+
+@pytest.mark.parametrize(
+    "trigger",
+    [
+        pytest.param(
+            lambda w: (
+                w.scans_source["47"].analysis.__setitem__("det", _summary(centre=2.0)),
+                w.update_plot(),
+            ),
+            id="fit_arrives",
+        ),
+        pytest.param(lambda w: w.on_scan_toggle("48"), id="scan_toggled"),
+        pytest.param(lambda w: w.on_y_toggle("mon"), id="y_toggled"),
+    ],
+)
+def test_manual_x_kept(manual_x_window: InteractivePlotWindow, trigger) -> None:
+    trigger(manual_x_window)
+    assert manual_x_window.widgets["radio_x"].value_selected == POINT_NUMBER
+
+
+def test_fit_toggle_overrides_manual_x(manual_x_window: InteractivePlotWindow) -> None:
+    manual_x_window.on_fit_toggle(FitCurve.D1)
+    assert manual_x_window.widgets["radio_x"].value_selected == "field"
