@@ -82,7 +82,7 @@ class InteractivePlotWindow:
     and choose X/Y/Z data channels. In 1D mode, fit curves from each scan's
     ``analysis`` (Gaussian fit, d/dx, d²/dx²) can be overlaid on the selected
     Y channels: fits are drawn only against the X they were fitted on,
-    derivatives use a right-hand axis, and a box lists the fit metrics. The
+    derivatives use a right-hand axis, and the legend lists the fit metrics. The
     default Y channel prefers a successfully fitted channel, then a hinted
     detector.
 
@@ -123,6 +123,8 @@ class InteractivePlotWindow:
 
         self.active_y_states: dict[str, bool] = {}
         self._auto_default_y: str | None = None
+        # X picked by the user in 1D mode; automatic fit-X switching respects it.
+        self._manual_x: str | None = None
         self.active_fit_states: dict[FitCurve, bool] = dict.fromkeys(FitCurve, False)
         self.last_seen_points: dict[Any, int] = {}
         self._last_seen_fields: list[str] = []
@@ -185,6 +187,7 @@ class InteractivePlotWindow:
             self.active_scans.add(s_id)
             self.widgets["text_box"].set_val("")
             self.build_ui()
+            self._select_fit_x()
             self.draw_plot()
         else:
             click.secho(f"Scan '{s_id}' not found.", fg="red")
@@ -440,6 +443,7 @@ class InteractivePlotWindow:
         except ValueError:
             return
         self.build_ui()
+        self._select_fit_x()
         self.draw_plot()
 
     def on_log_toggle(self, label: str | None) -> None:
@@ -450,11 +454,11 @@ class InteractivePlotWindow:
 
     def on_x_change(self, label: str | None) -> None:
         """Handle X-axis field selection changes and redraw the plot."""
-        if self.mode in (PlotMode.GRID_2D, PlotMode.CONTOUR_2D) and label not in (
-            None,
-            NO_FIELDS,
-        ):
-            self.x_field = label
+        if label not in (None, NO_FIELDS):
+            if self.mode == PlotMode.LINE_1D:
+                self._manual_x = label
+            else:
+                self.x_field = label
         self.draw_plot()
 
     def on_y_change(self, label: str | None) -> None:
@@ -474,7 +478,7 @@ class InteractivePlotWindow:
         if label is not None:
             self._auto_default_y = None
             self.active_y_states[label] = not self.active_y_states.get(label, False)
-            if self.active_y_states[label] and any(self.active_fit_states.values()):
+            if self.active_y_states[label]:
                 self._select_fit_x()
         self.draw_plot()
 
@@ -490,14 +494,20 @@ class InteractivePlotWindow:
         self.draw_plot()
 
     def _select_fit_x(self) -> None:
-        """Select the fits' X channel when all shown fits share one."""
+        """Select the fits' X channel in 1D mode when any fit curve is enabled."""
+        if (
+            self.mode != PlotMode.LINE_1D
+            or not any(self.active_fit_states.values())
+            or self._manual_x is not None
+        ):
+            return
         shown_ys = [y for y, active in self.active_y_states.items() if active]
         fit_xs: set[str] = set()
         for s_id in self.active_scans:
             analysis = self.scans_source[s_id].analysis
             for y in shown_ys:
-                if y in analysis:
-                    fit_xs.add(analysis[y].x)
+                if (summary := analysis.get(y)) is not None:
+                    fit_xs.add(summary.x)
 
         if len(fit_xs) != 1:
             return
@@ -524,6 +534,7 @@ class InteractivePlotWindow:
                     self.active_scans.add(s)
                 break
         self.build_ui()
+        self._select_fit_x()
         self.draw_plot()
 
     def draw_plot(self) -> None:
@@ -685,7 +696,7 @@ class InteractivePlotWindow:
         """Format finite fit metrics for one channel as a header plus short lines."""
 
         def metrics(pairs: tuple[tuple[str, float], ...]) -> str:
-            return ", ".join(f"{n}={v:.4g}" for n, v in pairs if not math.isnan(v))
+            return ", ".join(f"{n}={v:.4g}" for n, v in pairs if math.isfinite(v))
 
         rows: list[str] = []
         if self.active_fit_states[FitCurve.GAUSSIAN] and summary.gaussian:
@@ -720,7 +731,7 @@ class InteractivePlotWindow:
     def _draw_legend_and_fit_text(
         self, x_choice: str, fitted: list[tuple[Any, FitSummary]]
     ) -> None:
-        """Draw one legend for both Y axes and a box with the fit parameters."""
+        """Draw one legend for both Y axes, with the fit parameters as its title."""
         self.ax.set_position(AX_1D_TWIN if self.ax_deriv.get_visible() else AX_1D)
         if self.ax_deriv.get_visible():
             deriv_fits = [s for _, s in fitted if s.d1 or s.d2]
@@ -786,6 +797,7 @@ class InteractivePlotWindow:
     ) -> None:
         """Prepare axes, extract XYZ data, and render a 2D plot with colorbar."""
         self.ax.cla()
+        self.ax.patch.set_visible(True)
         self.ax_deriv.cla()
         self.ax_deriv.set_visible(False)
         self.ax_cbar.cla()
@@ -919,11 +931,7 @@ class InteractivePlotWindow:
         if added or fields_changed or auto_y_changed:
             self.build_ui()
 
-        if (
-            self.mode == PlotMode.LINE_1D
-            and analysis_changed
-            and any(self.active_fit_states.values())
-        ):
+        if analysis_changed:
             self._select_fit_x()
 
         if needs_redraw:
