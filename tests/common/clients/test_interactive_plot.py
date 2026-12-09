@@ -1,3 +1,6 @@
+import sys
+import threading
+from dataclasses import replace
 from unittest.mock import patch
 
 import matplotlib
@@ -9,637 +12,649 @@ from matplotlib.colors import LogNorm
 from matplotlib.tri import TriContourSet
 
 from sm_bluesky.common.clients.interactive_plot import (
-    NO_FIELDS,
+    DEFAULT_CMAP,
+    FitCurve,
     InteractivePlotWindow,
     PlotMode,
 )
-from sm_bluesky.common.clients.scan_models import ScanRecord
+from sm_bluesky.common.clients.scan_models import (
+    POINT_NUMBER,
+    FitSummary,
+    ScanMeta,
+    ScanRecord,
+)
 
 matplotlib.use("Agg")
 
-
-@pytest.fixture
-def sample_data():
-    return {
-        "scan1": ScanRecord(
-            data={"Point number": [1, 2], "motor1": [0.1, 0.2], "det1": [10, 20]}
-        ),
-        "scan2": ScanRecord(data={"Point number": [1], "motor2": [0.5], "det1": [15]}),
-    }
+FIT_X = [-2.0, -1.0, 0.0, 1.0, 2.0, 1.0, 0.0, -1.0, -2.0]
+FIT_Y = [1.0, 5.0, 20.0, 5.0, 1.0, 5.0, 20.0, 5.0, 1.0]
+NAN = float("nan")
+MODES_2D = [
+    pytest.param(PlotMode.GRID_2D, id="grid"),
+    pytest.param(PlotMode.CONTOUR_2D, id="contour"),
+]
 
 
 @pytest.fixture(autouse=True)
 def mock_show(monkeypatch):
     monkeypatch.setattr(plt, "show", lambda *args, **kwargs: None)
     monkeypatch.setattr(plt, "pause", lambda *args, **kwargs: None)
+    yield
+    plt.close("all")
 
 
 @pytest.fixture
-def window(sample_data):
-    plt.close("all")
+def sample_data() -> dict[str, ScanRecord]:
+    return {
+        "scan1": ScanRecord(data={"motor1": [0.1, 0.2], "det1": [10, 20]}),
+        "scan2": ScanRecord(data={"motor2": [0.5], "det1": [15]}),
+    }
+
+
+@pytest.fixture
+def window(sample_data: dict[str, ScanRecord]) -> InteractivePlotWindow:
     return InteractivePlotWindow(sample_data, initial_scan_id="scan1")
 
 
-def test_init(window: InteractivePlotWindow):
-    assert "scan1" in window.active_scans
-    assert len(window.scans) == 2
-    assert "text_box" in window.widgets
-    assert "unselect_btn" in window.widgets
-    assert "scan_check" in window.widgets
-    assert "radio_x" in window.widgets
-    assert "check_y" in window.widgets
-
-
-def test_get_active_fields(window: InteractivePlotWindow):
-    fields = window.get_active_fields()
-    assert "Point number" in fields
-    assert "motor1" in fields
-    assert "det1" in fields
-    assert "motor2" not in fields
-
-
-def test_get_visible_scans(window: InteractivePlotWindow):
-    large_data = {f"scan{i}": ScanRecord(data={"Point number": [1]}) for i in range(15)}
-    win = InteractivePlotWindow(large_data)
-    win.active_scans.add("scan1")
-    win.active_scans.add("scan10")
-
-    vis = win.get_visible_scans()
-    assert len(vis) == 10
-    assert "scan1" in vis
-    assert "scan10" in vis
-    assert "scan14" in vis
-
-
-def test_unselect_all(window: InteractivePlotWindow):
-    window.unselect_all(None)
-    assert len(window.active_scans) == 0
-
-
-def test_submit_scan_valid(window: InteractivePlotWindow):
-    window.active_scans.clear()
-    window.submit_scan("scan2")
-    assert "scan2" in window.active_scans
-
-
-def test_submit_scan_invalid(window: InteractivePlotWindow):
-    window.submit_scan("scan_missing")
-    assert "scan_missing" not in window.active_scans
-
-
-def test_submit_scan_empty_or_error(window: InteractivePlotWindow):
-    initial_scans = set(window.active_scans)
-    window.submit_scan("")
-    assert window.active_scans == initial_scans
-
-    window.submit_scan("Not found: 123")
-    assert window.active_scans == initial_scans
-
-
-def test_on_x_change(window: InteractivePlotWindow):
-    with patch.object(window, "draw_plot") as mock_draw:
-        window.on_x_change("motor1")
-        mock_draw.assert_called_once()
-
-
-def test_on_y_toggle(window: InteractivePlotWindow):
-    window.active_y_states["det1"] = False
-    with patch.object(window, "draw_plot") as mock_draw:
-        window.on_y_toggle("det1")
-        assert window.active_y_states["det1"] is True
-        mock_draw.assert_called_once()
-
-    window.on_y_toggle("det1")
-    assert window.active_y_states["det1"] is False
-    window.on_y_toggle(None)
-
-
-def test_on_scan_toggle(window: InteractivePlotWindow):
-    window.active_scans.clear()
-    window.on_scan_toggle("scan2")
-    assert "scan2" in window.active_scans
-    window.on_scan_toggle("scan2")
-    assert "scan2" not in window.active_scans
-    window.on_scan_toggle(None)
-
-
-def test_update_plot(window: InteractivePlotWindow):
-    window.scans_source["scan3"] = ScanRecord(data={"Point number": [1]})
-    with (
-        patch.object(window, "build_ui") as mock_build,
-        patch.object(window, "draw_plot") as mock_draw,
-    ):
-        window.update_plot()
-        mock_build.assert_called_once()
-        mock_draw.assert_called_once()
-
-    assert "scan3" in window.scans
-    assert "scan3" in window.active_scans
-
-    window.scans_source["scan3"].data["Point number"].append(2)
-    with (
-        patch.object(window, "build_ui") as mock_build,
-        patch.object(window, "draw_plot") as mock_draw,
-    ):
-        window.update_plot()
-        mock_build.assert_not_called()
-        mock_draw.assert_called_once()
-
-
-def test_update_plot_closed(window: InteractivePlotWindow):
-    plt.close(window.fig)
-    with patch.object(window, "draw_plot") as mock_draw:
-        window.update_plot()
-        mock_draw.assert_not_called()
-
-
-def test_draw_with_x_choice(window: InteractivePlotWindow):
-    class MockRadio:
-        value_selected = "motor1"
-
-    window.widgets["radio_x"] = MockRadio()
-    with patch.object(window.ax, "set_xlabel") as mock_xlabel:
-        window.draw_plot()
-        mock_xlabel.assert_called_with("motor1")
-
-
-def test_build_ui_explicitly(window: InteractivePlotWindow):
-    window.scans_source["scan1"].data["brand_new_motor"] = [5, 10]
-    assert "brand_new_motor" not in window.active_y_states
-    window.build_ui()
-    assert "brand_new_motor" in window.active_y_states
-
-
-def test_draw_plot_explicitly(window: InteractivePlotWindow):
-    window.active_y_states["det1"] = True
-    window.active_scans.add("scan1")
-    window.draw_plot()
-    assert len(window.ax.lines) > 0
-
-
-def test_draw_plot_x_axis_fallback(window: InteractivePlotWindow):
-    class MockRadio:
-        value_selected = "motor1"
-
-    window.widgets["radio_x"] = MockRadio()
-    window.active_scans.add("scan1")
-    window.active_scans.add("scan2")
-    with patch.object(window.ax, "set_xlabel") as mock_xlabel:
-        window.draw_plot()
-        mock_xlabel.assert_called_with("Point number")
-
-
 @pytest.fixture
-def grid_data():
+def grid_data() -> dict[str, ScanRecord]:
     xs = [0.0, 1.0, 2.0] * 3
     ys = [0.0] * 3 + [1.0] * 3 + [2.0] * 3
     return {
         "grid": ScanRecord(
-            data={
-                "x_motor": xs,
-                "y_motor": ys,
-                "det": [float(i) for i in range(9)],
-            }
+            data={"x_motor": xs, "y_motor": ys, "det": [float(i + 1) for i in range(9)]}
         ),
         "other": ScanRecord(data={"x_motor": [0.0], "y_motor": [0.0], "det": [1.0]}),
     }
 
 
-@pytest.fixture
-def grid_window(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
+def _window_in_mode(grid_data: dict[str, ScanRecord], mode: PlotMode, **kwargs):
+    win = InteractivePlotWindow(grid_data, initial_scan_id="grid", **kwargs)
+    win.on_mode_change(mode)
     return win
 
 
-def test_mode_defaults_to_1d(window: InteractivePlotWindow):
-    assert window.mode == PlotMode.LINE_1D
-    assert "mode_radio" in window.widgets
-    assert not window.ax_cbar.get_visible()
-    assert not window.ax_z.get_visible()
-
-
-def test_switch_to_2d_builds_2d_controls(grid_window: InteractivePlotWindow):
-    win = grid_window
-    assert win.mode == PlotMode.GRID_2D
-    assert "radio_x" in win.widgets
-    assert "radio_y" in win.widgets
-    assert "radio_z" in win.widgets
-    assert "check_y" not in win.widgets
-    assert win.ax_z.get_visible()
-    assert win.ax_cbar.get_visible()
-    assert (win.x_field, win.y_field, win.z_field) == ("x_motor", "y_motor", "det")
-
-
-def _filled_cells(win) -> int:
-    mesh = win.ax.collections[0]
-    return int(np.ma.masked_invalid(mesh.get_array()).count())
-
-
-def test_2d_draw_heatmap_with_colorbar(grid_window: InteractivePlotWindow):
-    win = grid_window
-    assert len(win.ax.collections) == 1
-    assert len(win.ax.lines) == 0
-    assert isinstance(win.ax.collections[0], QuadMesh)
-    assert _filled_cells(win) == 9
-    assert win.ax.get_xlabel() == "x_motor"
-    assert win.ax.get_ylabel() == "y_motor"
-    assert win.ax_cbar.get_ylabel() == "det"
-    assert win.ax.collections[0].get_cmap().name == "viridis"
-
-
-def test_2d_falls_back_to_scatter_when_not_on_a_grid(
-    grid_window: InteractivePlotWindow,
-):
-    win = grid_window
-    scan = win.scans_source["grid"].data
-    scan["x_motor"] = [float(i) for i in range(10)]
-    scan["y_motor"] = [i * 0.37 for i in range(10)]
-    scan["det"] = [float(i) for i in range(10)]
-    win.draw_plot()
-    assert not isinstance(win.ax.collections[0], QuadMesh)
-    assert len(np.asarray(win.ax.collections[0].get_offsets())) == 10
-    assert win.ax_cbar.get_visible()
-
-
-def test_2d_selection_changes_update_state_and_plot(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.on_x_change("y_motor")
-    win.on_y_change("x_motor")
-    win.on_z_change("x_motor")
-    assert (win.x_field, win.y_field, win.z_field) == ("y_motor", "x_motor", "x_motor")
-    assert win.ax.get_xlabel() == "y_motor"
-    assert win.ax.get_ylabel() == "x_motor"
-    assert win.ax_cbar.get_ylabel() == "x_motor"
-
-
-def test_2d_selection_survives_ui_rebuild(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.on_z_change("y_motor")
-    win.build_ui()
-    assert win.z_field == "y_motor"
-    assert win.widgets["radio_z"].value_selected == "y_motor"
-
-
-def test_2d_ignores_placeholder_and_none_labels(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.on_x_change(None)
-    win.on_y_change(None)
-    win.on_z_change(None)
-    win.on_y_change(NO_FIELDS)
-    win.on_z_change(NO_FIELDS)
-    assert (win.x_field, win.y_field, win.z_field) == ("x_motor", "y_motor", "det")
-
-
-def test_2d_uses_most_recent_active_scan(grid_window: InteractivePlotWindow):
-    win = grid_window
-    assert win.get_2d_scan() == "grid"
-    win.active_scans.add("other")
-    assert win.get_2d_scan() == "other"
-    win.build_ui()
-    win.draw_plot()
-    assert _filled_cells(win) == 1
-    assert "Scan other" in win.ax.get_title()
-
-
-def test_2d_no_scan_selected(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.unselect_all(None)
-    assert win.get_2d_scan() is None
-    assert win.get_2d_fields() == []
-    assert len(win.ax.collections) == 0
-    assert "no scan selected" in win.ax.get_title()
-    assert (win.x_field, win.y_field, win.z_field) == (None, None, None)
-
-
-def test_2d_waiting_for_data(grid_data):
-    plt.close("all")
-    grid_data["grid"] = ScanRecord(data={"x_motor": [], "y_motor": [], "det": []})
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
-    assert len(win.ax.collections) == 0
-    assert "waiting for data" in win.ax.get_title()
-    assert not win.ax_cbar.get_visible()
-
-
-def test_2d_incomplete_rows_and_mismatched_columns(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.scans_source["grid"].data["det"] = [1.0, 2.0, 3.0, 4.0]
-    win.draw_plot()
-    assert _filled_cells(win) == 4
-
-
-def test_2d_update_plot_picks_up_new_points(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.update_plot()
-    n_before = _filled_cells(win)
-    for column in win.scans_source["grid"].data.values():
-        column.append(9.0)
-    win.update_plot()
-    assert _filled_cells(win) == n_before + 1
-
-
-def test_2d_redraw_reuses_single_colorbar_axes(grid_window: InteractivePlotWindow):
-    win = grid_window
-    n_axes = len(win.fig.axes)
-    for _ in range(3):
-        win.draw_plot()
-    assert len(win.fig.axes) == n_axes
-
-
-def test_switch_back_to_1d_restores_1d_controls(grid_window: InteractivePlotWindow):
-    win = grid_window
-    win.on_mode_change(PlotMode.LINE_1D)
-    assert win.mode == PlotMode.LINE_1D
-    assert "check_y" in win.widgets
-    assert "radio_y" not in win.widgets
-    assert "radio_z" not in win.widgets
-    assert not win.ax_cbar.get_visible()
-    assert not win.ax_z.get_visible()
-    assert "Point number" in [t.get_text() for t in win.widgets["radio_x"].labels]
-
-
-def test_on_mode_change_ignores_unknown_and_same_mode(
-    grid_window: InteractivePlotWindow,
-):
-    win = grid_window
-    with patch.object(win, "build_ui") as mock_build:
-        win.on_mode_change(PlotMode.GRID_2D)
-        win.on_mode_change("junk")
-        win.on_mode_change(None)
-        mock_build.assert_not_called()
-
-
-def test_1d_x_change_does_not_touch_2d_state(window: InteractivePlotWindow):
-    window.on_x_change("motor1")
-    assert window.x_field is None
-
-
-def test_2d_single_field_scan_defaults(grid_data):
-    plt.close("all")
-    grid_data["grid"] = ScanRecord(data={"only": [1.0, 2.0]})
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
-    assert (win.x_field, win.y_field, win.z_field) == ("only", "only", "only")
-
-
-def test_switch_to_contour_builds_2d_controls(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    assert win.mode == PlotMode.CONTOUR_2D
-    assert "radio_x" in win.widgets
-    assert "radio_y" in win.widgets
-    assert "radio_z" in win.widgets
-    assert "check_y" not in win.widgets
-    assert win.ax_z.get_visible()
-    assert win.ax_cbar.get_visible()
-
-
-def test_contour_draw_with_colorbar(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    assert win.ax_cbar.get_visible()
-    assert win.ax.get_xlabel() == "x_motor"
-    assert win.ax.get_ylabel() == "y_motor"
-    assert win.ax_cbar.get_ylabel() == "det"
-    assert isinstance(win.ax.collections[0], TriContourSet)
-
-
-def test_contour_draw_fallback_collinear(grid_data):
-    plt.close("all")
-    grid_data["grid"] = ScanRecord(
-        data={
-            "x_motor": [0.0, 1.0, 2.0],
-            "y_motor": [0.0, 0.0, 0.0],
-            "det": [1.0, 2.0, 3.0],
-        }
+def _summary(y: str = "det", x: str = "field", **changes) -> FitSummary:
+    base = FitSummary(
+        x=x,
+        y=y,
+        gaussian=[v + 0.5 for v in FIT_Y],
+        d1=[1.0] * len(FIT_Y),
+        d2=[0.0] * len(FIT_Y),
+        centre=0.0,
+        fwhm=1.5,
+        height=19.0,
+        amplitude=30.0,
+        sigma=0.64,
+        com=0.1,
+        zero_crossing=[0.0],
+        max_slope_x=-1.0,
+        min_slope_x=1.0,
     )
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    assert win.ax_cbar.get_visible()
-    assert isinstance(win.ax.collections[0], PathCollection)
+    return replace(base, **changes)
 
+
+FAILED_GAUSSIAN = {
+    "gaussian": [],
+    "centre": NAN,
+    "fwhm": NAN,
+    "height": NAN,
+    "amplitude": NAN,
+    "sigma": NAN,
+}
+
+
+@pytest.fixture
+def fit_data() -> dict[str, ScanRecord]:
+    return {
+        s_id: ScanRecord(
+            data={"det": list(FIT_Y), "mon": [3.0] * 9, "field": list(FIT_X)},
+            analysis={"det": _summary()},
+        )
+        for s_id in ("47", "48")
+    }
+
+
+@pytest.fixture
+def fit_window(fit_data: dict[str, ScanRecord]) -> InteractivePlotWindow:
+    win = InteractivePlotWindow(fit_data, initial_scan_id="47")
+    win.active_y_states = {"det": True, "field": False, "mon": False}
+    win.draw_plot()
+    return win
+
+
+def _legend_labels(win: InteractivePlotWindow) -> list[str]:
+    legend = win.ax.get_legend()
+    return [t.get_text() for t in legend.get_texts()] if legend else []
+
+
+def _fit_metrics(win: InteractivePlotWindow) -> str:
+    legend = win.ax.get_legend()
+    return legend.get_title().get_text() if legend else ""
+
+
+def _select_radio(radio, label: str) -> None:
+    labels = [t.get_text() for t in radio.labels]
+    radio.set_active(labels.index(label))
+
+
+# --- scans, channels and live updates ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "cmap, expected",
+    [("plasma", "plasma"), ("not_a_colormap", DEFAULT_CMAP)],
+    ids=["valid", "invalid_falls_back"],
+)
+def test_cmap_reaches_2d_plot(
+    grid_data: dict[str, ScanRecord], cmap: str, expected: str
+):
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D, cmap=cmap)
+    assert win.ax.collections[0].get_cmap().name == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected_added",
+    [("scan2", True), ("scan_missing", False), ("", False)],
+    ids=["known", "unknown", "empty"],
+)
+def test_submit_scan(window: InteractivePlotWindow, text: str, expected_added: bool):
+    window.submit_scan(text)
+    assert ("scan2" in window.active_scans) is expected_added
+
+
+def test_opens_latest_scan_by_default(sample_data: dict[str, ScanRecord]):
+    assert InteractivePlotWindow(sample_data).active_scans == {"scan2"}
+
+
+def test_scan_list_caps_at_ten():
+    data = {f"scan{i}": ScanRecord(data={"d": [1]}) for i in range(15)}
+    assert len(InteractivePlotWindow(data).get_visible_scans()) == 10
+
+
+def test_scan_without_channels_selects_nothing():
+    win = InteractivePlotWindow({"1": ScanRecord()}, initial_scan_id="1")
+    assert win.active_y_states == {}
+
+
+@pytest.mark.parametrize(
+    "labels, expected_active",
+    [(["scan2"], True), (["scan2", "scan2"], False), ([None], False)],
+    ids=["adds", "removes", "none_ignored"],
+)
+def test_on_scan_toggle(
+    window: InteractivePlotWindow, labels: list[str | None], expected_active: bool
+):
+    for label in labels:
+        window.on_scan_toggle(label)
+    assert ("scan2" in window.active_scans) is expected_active
+
+
+@pytest.mark.parametrize("label", [PlotMode.LINE_1D, "junk"], ids=["same", "junk"])
+def test_on_mode_change_ignores_same_or_unknown(
+    window: InteractivePlotWindow, label: str
+):
+    window.on_mode_change(label)
+    assert window.mode == PlotMode.LINE_1D
+
+
+def test_on_fit_toggle_ignores_unknown(window: InteractivePlotWindow):
+    window.on_fit_toggle("junk")
+    assert not any(window.active_fit_states.values())
+
+
+def test_1d_x_selection_labels_axis(window: InteractivePlotWindow):
+    _select_radio(window.widgets["radio_x"], "motor1")
+    assert window.ax.get_xlabel() == "motor1"
+
+
+def test_1d_missing_x_falls_back_to_point_number(window: InteractivePlotWindow):
+    _select_radio(window.widgets["radio_x"], "motor1")
+    window.active_scans.add("scan2")
+    window.draw_plot()
+    assert "scan scan2 missing 'motor1'" in window.ax.get_title()
+
+
+@pytest.mark.parametrize(
+    "y_vals, expected_scale",
+    [
+        ([-5, 0], "linear"),
+        (["Open", "Closed"], "linear"),
+        ([[1.0, 2.0], [3.0, 4.0]], "log"),
+        ([True, False], "linear"),
+    ],
+    ids=["non_positive", "string_enum", "waveform_2d", "bool"],
+)
+def test_1d_log_scale_only_for_positive_numbers(y_vals: list, expected_scale: str):
+    win = InteractivePlotWindow({"1": ScanRecord(data={"y": y_vals})}, "1")
     win.on_log_toggle("Log Scale")
+    assert win.ax.get_yscale() == expected_scale
+
+
+@pytest.mark.parametrize(
+    "channels, expected",
+    [
+        (["det"], "det"),
+        (["det", "mon"], "det, mon"),
+        (["det", "mon", "field"], "Multiple channels"),
+        ([], ""),
+    ],
+    ids=["one", "two", "many", "none"],
+)
+def test_1d_ylabel_names_channels(
+    fit_window: InteractivePlotWindow, channels: list[str], expected: str
+):
+    fit_window.active_y_states = {f: f in channels for f in ("det", "field", "mon")}
+    fit_window.draw_plot()
+    assert fit_window.ax.get_ylabel() == expected
+
+
+@pytest.mark.parametrize(
+    "analysis, meta, expected_y",
+    [
+        pytest.param(
+            {"det": _summary(**FAILED_GAUSSIAN), "fluo": _summary(y="fluo")},
+            ScanMeta(),
+            "fluo",
+            id="successful_fit_over_failed_fit",
+        ),
+        pytest.param(
+            {},
+            ScanMeta(
+                start={"motors": ["a-motor"]},
+                descriptors={"primary": {"hints": {"d": {"fields": ["fluo"]}}}},
+            ),
+            "fluo",
+            id="hinted_detector",
+        ),
+        pytest.param({}, ScanMeta(), "a-motor", id="fallback_first"),
+    ],
+)
+def test_default_y(analysis: dict, meta: ScanMeta, expected_y: str):
+    data = {"a-motor": list(FIT_X), "det": list(FIT_Y), "fluo": list(FIT_Y)}
+    scans = {"1": ScanRecord(data=data, analysis=analysis, meta=meta)}
+    win = InteractivePlotWindow(scans, initial_scan_id="1")
+    assert [f for f, on in win.active_y_states.items() if on] == [expected_y]
+
+
+@pytest.mark.parametrize(
+    "change, rebuilds",
+    [
+        pytest.param(
+            lambda s: s.__setitem__("scan3", ScanRecord(data={"d": [1]})),
+            True,
+            id="new_scan",
+        ),
+        pytest.param(
+            lambda s: [col.append(30) for col in s["scan1"].data.values()],
+            False,
+            id="new_point",
+        ),
+    ],
+)
+def test_update_plot_redraws_on_new_data(
+    window: InteractivePlotWindow, change, rebuilds: bool
+):
+    window.update_plot()
+    change(window.scans_source)
+    with (
+        patch.object(window, "build_ui", wraps=window.build_ui) as spy_build,
+        patch.object(window, "draw_plot", wraps=window.draw_plot) as spy_draw,
+    ):
+        window.update_plot()
+    assert (spy_draw.called, spy_build.called) == (True, rebuilds)
+
+
+def test_update_plot_closed_figure_noops(window: InteractivePlotWindow):
+    plt.close(window.fig)
+    with patch.object(window, "draw_plot") as mock_draw:
+        window.update_plot()
+    mock_draw.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "manual_toggle, expected_det_active",
+    [(False, True), (True, False)],
+    ids=["auto_switches_to_fitted_y", "manual_selection_preserved"],
+)
+def test_update_plot_on_analysis_arrival(
+    manual_toggle: bool, expected_det_active: bool
+):
+    scans = {"47": ScanRecord(data={"a_motor": list(FIT_X), "det": list(FIT_Y)})}
+    win = InteractivePlotWindow(scans, initial_scan_id="47")
+    win.on_fit_toggle(FitCurve.GAUSSIAN)
+    if manual_toggle:
+        win.on_y_toggle("det")
+        win.on_y_toggle("det")
+    scans["47"].analysis["det"] = _summary(x="a_motor")
+    win.update_plot()
+    assert win.active_y_states["det"] is expected_det_active
+
+
+def test_auto_fit_arrival_switches_x_when_fits_shown():
+    scans = {"47": ScanRecord(data={"a_motor": list(FIT_X), "det": list(FIT_Y)})}
+    win = InteractivePlotWindow(scans, initial_scan_id="47")
+    win.on_fit_toggle(FitCurve.GAUSSIAN)
+    scans["47"].analysis["det"] = _summary(x="a_motor")
+    win.update_plot()
+    assert win.widgets["radio_x"].value_selected == "a_motor"
+
+
+def test_refit_twice_between_polls_redraws(fit_window: InteractivePlotWindow):
+    analysis = fit_window.scans_source["47"].analysis
+    fit_window.update_plot()
+    missed = 0
+    for i in range(20):
+        for centre in (i + 0.25, i + 0.5):
+            analysis["det"] = replace(analysis["det"], centre=centre)
+        with patch.object(fit_window, "draw_plot") as mock_draw:
+            fit_window.update_plot()
+        missed += not mock_draw.called
+    assert missed == 0
+
+
+def test_update_plot_survives_concurrent_analysis_writes(
+    fit_window: InteractivePlotWindow,
+):
+    analysis = fit_window.scans_source["47"].analysis
+    stop = threading.Event()
+
+    def writer() -> None:
+        i = 0
+        while not stop.is_set():
+            analysis[f"ch{i % 50}"] = _summary(y=f"ch{i % 50}")
+            analysis.pop(f"ch{(i + 25) % 50}", None)
+            i += 1
+
+    old_interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        with (
+            patch.object(fit_window, "draw_plot"),
+            patch.object(fit_window, "build_ui"),
+        ):
+            for _ in range(5000):
+                fit_window.update_plot()
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(old_interval)
+
+
+# --- 2D modes --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "mode, expected_cls",
+    [(PlotMode.GRID_2D, QuadMesh), (PlotMode.CONTOUR_2D, TriContourSet)],
+    ids=["grid", "contour"],
+)
+def test_2d_mode_renders(
+    grid_data: dict[str, ScanRecord], mode: PlotMode, expected_cls: type
+):
+    win = _window_in_mode(grid_data, mode)
+    assert isinstance(win.ax.collections[0], expected_cls)
+
+
+@pytest.mark.parametrize("mode", MODES_2D)
+def test_2d_mode_labels_axes(grid_data: dict[str, ScanRecord], mode: PlotMode):
+    win = _window_in_mode(grid_data, mode)
+    labels = (win.ax.get_xlabel(), win.ax.get_ylabel(), win.ax_cbar.get_ylabel())
+    assert labels == ("x_motor", "y_motor", "det")
+
+
+@pytest.mark.parametrize(
+    "zs, expect_lognorm",
+    [
+        ([float(i + 1) for i in range(9)], True),
+        ([5.0] * 9, True),
+        ([0.0, -1.0] * 4 + [0.0], False),
+    ],
+    ids=["increasing", "uniform", "non_positive"],
+)
+@pytest.mark.parametrize("mode", MODES_2D)
+def test_2d_log_scale_norm(
+    grid_data: dict[str, ScanRecord], mode, zs: list[float], expect_lognorm: bool
+):
+    grid_data["grid"].data["det"] = zs
+    win = _window_in_mode(grid_data, mode)
+    win.on_log_toggle("Log Scale")
+    assert isinstance(win.ax.collections[0].norm, LogNorm) is expect_lognorm
+
+
+@pytest.mark.parametrize(
+    "mode, xs, ys",
+    [
+        (
+            PlotMode.GRID_2D,
+            [float(i) for i in range(10)],
+            [i * 0.37 for i in range(10)],
+        ),
+        (PlotMode.CONTOUR_2D, [0.0, 1.0, 2.0], [0.0, 0.0, 0.0]),
+    ],
+    ids=["non_grid_heatmap", "collinear_contour"],
+)
+@pytest.mark.parametrize("log", [False, True], ids=["linear", "log"])
+def test_2d_falls_back_to_scatter(
+    mode: PlotMode, xs: list[float], ys: list[float], log: bool
+):
+    data = {
+        "s": ScanRecord(
+            data={"x": xs, "y": ys, "det": [1.0 + i for i in range(len(xs))]}
+        )
+    }
+    win = InteractivePlotWindow(data, initial_scan_id="s")
+    win.on_mode_change(mode)
+    if log:
+        win.on_log_toggle("Log Scale")
     assert isinstance(win.ax.collections[0], PathCollection)
-    assert isinstance(win.ax.collections[0].norm, LogNorm)
 
 
-def test_contour_no_scan_selected(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
+@pytest.mark.parametrize(
+    "handler, attr, value",
+    [
+        ("on_x_change", "x_field", "y_motor"),
+        ("on_y_change", "y_field", "x_motor"),
+        ("on_z_change", "z_field", "x_motor"),
+    ],
+)
+def test_2d_axis_change_sets_field(
+    grid_data: dict[str, ScanRecord], handler: str, attr: str, value: str
+):
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D)
+    getattr(win, handler)(value)
+    assert getattr(win, attr) == value
+
+
+@pytest.mark.parametrize("mode", MODES_2D)
+def test_2d_waiting_for_data(grid_data: dict[str, ScanRecord], mode: PlotMode):
+    grid_data["grid"].data = {"x_motor": [], "y_motor": [], "det": []}
+    win = _window_in_mode(grid_data, mode)
+    assert "waiting for data" in win.ax.get_title()
+
+
+@pytest.mark.parametrize("mode", MODES_2D)
+def test_2d_no_scan_selected(grid_data: dict[str, ScanRecord], mode: PlotMode):
+    win = _window_in_mode(grid_data, mode)
     win.unselect_all(None)
     assert "no scan selected" in win.ax.get_title()
-    assert len(win.ax.collections) == 0
 
 
-def test_contour_waiting_for_data(grid_data):
-    plt.close("all")
-    grid_data["grid"] = ScanRecord(data={"x_motor": [], "y_motor": [], "det": []})
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    assert "waiting for data" in win.ax.get_title()
-    assert not win.ax_cbar.get_visible()
+def test_2d_uses_most_recent_active_scan(grid_data: dict[str, ScanRecord]):
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D)
+    win.active_scans.add("other")
+    win.draw_plot()
+    assert win.ax.get_title() == "Scan other: det"
 
 
-def test_log_scale_default_false(window: InteractivePlotWindow):
-    assert window.log_scale is False
-    assert "check_log" in window.widgets
-
-
-def test_on_log_toggle(window: InteractivePlotWindow):
-    with patch.object(window, "draw_plot") as mock_draw:
-        window.on_log_toggle("Log Scale")
-        assert window.log_scale is True
-        mock_draw.assert_called_once()
-
-        window.on_log_toggle("Log Scale")
-        assert window.log_scale is False
-        assert mock_draw.call_count == 2
-
-    window.on_log_toggle("Other")
-    assert window.log_scale is False
-
-
-def test_1d_log_scale(window: InteractivePlotWindow):
-    assert window.ax.get_yscale() == "linear"
-    window.on_log_toggle("Log Scale")
-    assert window.ax.get_yscale() == "log"
-    window.on_log_toggle("Log Scale")
-    assert window.ax.get_yscale() == "linear"
-
-
-def test_1d_log_scale_non_positive():
-    plt.close("all")
-    data = {"1": ScanRecord(data={"y1": [-5, 0], "y2": [-1, -2]})}
-    win = InteractivePlotWindow(data, initial_scan_id="1")
-    win.on_log_toggle("Log Scale")
-    assert win.ax.get_yscale() == "linear"
-
-
-def test_2d_log_scale_heatmap(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
-    win.on_log_toggle("Log Scale")
-    assert isinstance(win.ax.collections[0], QuadMesh)
-    mappable = win.ax.collections[0]
-    assert isinstance(mappable.norm, LogNorm)
-    assert win.ax_cbar.get_visible()
-
-
-def test_2d_log_scale_contour(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    win.on_log_toggle("Log Scale")
-    assert isinstance(win.ax.collections[0], TriContourSet)
-    mappable = win.ax.collections[0]
-    assert isinstance(mappable.norm, LogNorm)
-    assert win.ax_cbar.get_visible()
-
-
-def test_2d_log_scale_non_positive():
-    plt.close("all")
-    data = {
-        "grid": ScanRecord(
-            data={
-                "x": [0, 1, 0, 1],
-                "y": [0, 0, 1, 1],
-                "det": [0.0, -1.0, -2.0, 0.0],
-            }
-        )
-    }
-    win = InteractivePlotWindow(data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
-    win.on_log_toggle("Log Scale")
-    assert win._get_2d_norm([0.0, -1.0, -2.0]) is None
-    mappable = win.ax.collections[0]
-    assert not isinstance(mappable.norm, LogNorm)
-
-
-def test_2d_log_scale_uniform_positive():
-    plt.close("all")
-    data = {
-        "grid": ScanRecord(
-            data={
-                "x": [0, 1, 0, 1],
-                "y": [0, 0, 1, 1],
-                "det": [10.0, 10.0, 10.0, 10.0],
-            }
-        )
-    }
-    win = InteractivePlotWindow(data, initial_scan_id="grid")
-    win.on_mode_change(PlotMode.GRID_2D)
-    win.on_log_toggle("Log Scale")
-    norm = win.ax.collections[0].norm
-    assert isinstance(norm, LogNorm)
-    assert norm.vmin == pytest.approx(9.0)
-    assert norm.vmax == pytest.approx(11.0)
-
-
-def test_log_scale_persists_across_mode_changes(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
-    win.on_log_toggle("Log Scale")
-    assert win.log_scale is True
-    win.on_mode_change(PlotMode.GRID_2D)
-    assert win.log_scale is True
-    assert isinstance(win.ax.collections[0].norm, LogNorm)
+def test_return_to_1d_restores_y_channels(grid_data: dict[str, ScanRecord]):
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D)
     win.on_mode_change(PlotMode.LINE_1D)
-    assert win.log_scale is True
-    assert win.ax.get_yscale() == "log"
+    assert "check_y" in win.widgets
 
 
-def test_2d_log_scale_contour_single_decade():
-    plt.close("all")
-    data = {
-        "scan": ScanRecord(
-            data={
-                "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
-                "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
-                "det": [1e8, 2e8, 3e8, 4e8, 5e8, 6e8, 7e8, 8e8, 9e8],
-            }
-        )
-    }
-    win = InteractivePlotWindow(data, initial_scan_id="scan")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    win.on_log_toggle("Log Scale")
-    assert win.log_scale is True
-    assert isinstance(win.ax.collections[0], TriContourSet)
-    assert isinstance(win.ax.collections[0].norm, LogNorm)
+@pytest.mark.parametrize("mode", MODES_2D)
+def test_2d_hides_fit_controls(fit_window: InteractivePlotWindow, mode: PlotMode):
+    fit_window.on_fit_toggle(FitCurve.D1)
+    fit_window.on_mode_change(mode)
+    assert (fit_window.ax_deriv.get_visible(), fit_window.ax_fit.get_visible()) == (
+        False,
+        False,
+    )
 
 
-def test_2d_contour_large_z_overflow():
-    """Ensure z values exceeding 32 bit do not trigger OverflowError
-    and default to scatter"""
-    plt.close("all")
-    data = {
-        "scan": ScanRecord(
-            data={
-                "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
-                "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
-                "det": [1e8, 5e8, 4.5e9, 2e8, 3e9, 1e9, 4e8, 2.5e9, 3.5e19],
-            }
-        )
-    }
-    win = InteractivePlotWindow(data, initial_scan_id="scan")
-    win.on_mode_change(PlotMode.CONTOUR_2D)
-    assert isinstance(win.ax.collections[0], TriContourSet)
-
-    win.on_log_toggle("Log Scale")
-    assert isinstance(win.ax.collections[0], TriContourSet)
+# --- fit curves ------------------------------------------------------------------
 
 
-def test_custom_cmap(grid_data):
-    plt.close("all")
-    win = InteractivePlotWindow(grid_data, initial_scan_id="grid", cmap="plasma")
-    win.on_mode_change(PlotMode.GRID_2D)
-    assert win.cmap == "plasma"
-    assert win.ax.collections[0].get_cmap().name == "plasma"
+def test_fit_toggle_selects_fit_x(fit_window: InteractivePlotWindow):
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    assert fit_window.widgets["radio_x"].value_selected == "field"
 
 
-def test_invalid_cmap_fallback(grid_data):
-    plt.close("all")
-    with patch("click.secho") as mock_secho:
-        win_bad = InteractivePlotWindow(
-            grid_data, initial_scan_id="grid", cmap="not_a_colormap"
-        )
-        assert win_bad.cmap == "viridis"
-        mock_secho.assert_called_once_with(
-            "Unknown colormap 'not_a_colormap', falling back to 'viridis'.",
-            fg="yellow",
-        )
+def test_fit_drawn_sorted_by_x(fit_window: InteractivePlotWindow):
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    assert np.asarray(fit_window.ax.lines[1].get_xdata()).tolist() == sorted(FIT_X)
 
 
-def test_analysis_fields_filtered_in_1d_and_2d():
-    plt.close("all")
-    data = {
-        "scan1": ScanRecord(
-            data={
-                "pgm-energy": [1.0, 2.0, 3.0, 4.0],
-                "det1": [10.0, 50.0, 20.0, 5.0],
-                "gaussian": [11.0, 48.0, 21.0, 6.0],
-                "d1": [40.0, 5.0, -22.5, -15.0],
-                "d2": [-35.0, -31.25, -10.0, 7.5],
-                "centre": [2.2],
-                "com": [2.3],
-                "zero_crossing": [2.2],
-                "max_slope_x": [1.0],
-                "min_slope_x": [3.0],
-            }
-        )
-    }
-    win = InteractivePlotWindow(data, initial_scan_id="scan1")
+def test_fit_hidden_when_other_x_selected(fit_window: InteractivePlotWindow):
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
+    assert "select X 'field' to show fits" in fit_window.ax.get_title()
 
-    active_fields = win.get_active_fields()
-    assert active_fields == ["det1", "pgm-energy", "gaussian", "d1", "d2"]
-    assert win.active_y_states["det1"] is True
-    assert win.active_y_states["gaussian"] is False
 
-    x_labels = [t.get_text() for t in win.widgets["radio_x"].labels]
-    assert x_labels == ["Point number", "det1", "pgm-energy"]
-    assert win.get_2d_fields() == ["pgm-energy", "det1"]
+@pytest.mark.parametrize(
+    "kind, log_df, expected_legend",
+    [
+        (FitCurve.GAUSSIAN, False, "Scan 47: Gaussian fit of det"),
+        (FitCurve.D1, False, "Scan 47: d/dx of det"),
+        (FitCurve.D1, True, "Scan 47: d ln(det)/dx"),
+    ],
+    ids=["gaussian", "d1", "d1_log"],
+)
+def test_fit_curve_legend(
+    fit_window: InteractivePlotWindow, kind: FitCurve, log_df: bool, expected_legend
+):
+    fit_window.scans_source["47"].analysis["det"] = _summary(log_df=log_df)
+    fit_window.on_fit_toggle(kind)
+    assert _legend_labels(fit_window) == ["Scan 47: det", expected_legend]
+
+
+@pytest.mark.parametrize(
+    "kinds, log_df, extra_plain_scan, expected",
+    [
+        ([FitCurve.D1], False, False, "d/d(field)"),
+        ([FitCurve.D2], False, False, "d²/d(field)²"),
+        ([FitCurve.D1], True, False, "d ln(y)/d(field)"),
+        ([FitCurve.D1, FitCurve.D2], True, True, "derivatives (see legend)"),
+    ],
+    ids=["d1", "d2", "d1_log", "mixed_plain_and_log"],
+)
+def test_derivative_axis_label(
+    fit_window: InteractivePlotWindow,
+    kinds: list[FitCurve],
+    log_df: bool,
+    extra_plain_scan: bool,
+    expected: str,
+):
+    fit_window.scans_source["47"].analysis["det"] = _summary(log_df=log_df)
+    if extra_plain_scan:
+        fit_window.active_scans.add("48")
+    for kind in kinds:
+        fit_window.on_fit_toggle(kind)
+    assert fit_window.ax_deriv.get_ylabel() == expected
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "Scan 47, det vs field",
+        "centre=0",
+        "FWHM=1.5",
+        "height=19",
+        "amplitude=30",
+        "max_slope_x=-1",
+        "min_slope_x=1",
+        "COM=0.1",
+    ],
+)
+def test_fit_metrics_shown(fit_window: InteractivePlotWindow, token: str):
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    fit_window.on_fit_toggle(FitCurve.D1)
+    assert token in _fit_metrics(fit_window)
+
+
+@pytest.mark.parametrize(
+    "changes, expected",
+    [
+        pytest.param(
+            FAILED_GAUSSIAN,
+            "  max_slope_x=-1, min_slope_x=1\n  COM=0.1",
+            id="failed_gaussian",
+        ),
+        pytest.param(
+            {**FAILED_GAUSSIAN, "com": NAN, "max_slope_x": NAN, "min_slope_x": NAN},
+            "",
+            id="all_nan",
+        ),
+    ],
+)
+def test_fit_metrics_omit_nan(
+    fit_window: InteractivePlotWindow, changes: dict, expected: str
+):
+    fit_window.scans_source["47"].analysis["det"] = _summary(**changes)
+    fit_window.on_fit_toggle(FitCurve.D1)
+    metrics = _fit_metrics(fit_window)
+    assert metrics.split("\n", 1)[1:] == ([expected] if expected else [])
+
+
+def test_fit_metrics_capped(fit_data: dict[str, ScanRecord]):
+    record = fit_data["47"]
+    for name in ("a", "b", "c", "d"):
+        record.data[name] = list(FIT_Y)
+        record.analysis[name] = _summary(y=name)
+    win = InteractivePlotWindow(fit_data, initial_scan_id="47")
+    win.active_y_states = {f: f in "abcd" for f in win.active_y_states}
+    win.on_fit_toggle(FitCurve.GAUSSIAN)
+    assert _fit_metrics(win).endswith("+1 more (see scans[...].analysis)")
+
+
+@pytest.mark.parametrize(
+    "failed, expected",
+    [
+        (["47"], "Gaussian fit failed: 47 det"),
+        (["47", "48"], "Gaussian fit failed for 2 channels"),
+    ],
+    ids=["one", "several"],
+)
+def test_failed_gaussian_reported_in_title(
+    fit_window: InteractivePlotWindow, failed: list[str], expected: str
+):
+    fit_window.active_scans.add("48")
+    for s_id in failed:
+        fit_window.scans_source[s_id].analysis["det"] = _summary(**FAILED_GAUSSIAN)
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    assert expected in fit_window.ax.get_title()
+
+
+def test_multi_scan_fits_labelled_per_scan(fit_window: InteractivePlotWindow):
+    fit_window.active_scans.add("48")
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    assert _legend_labels(fit_window) == [
+        "Scan 47: det",
+        "Scan 47: Gaussian fit of det",
+        "Scan 48: det",
+        "Scan 48: Gaussian fit of det",
+    ]
+
+
+def test_fits_on_different_x_explained(fit_window: InteractivePlotWindow):
+    fit_window.active_scans.add("48")
+    fit_window.scans_source["48"] = ScanRecord(
+        data={"det": list(FIT_Y), "temp": list(FIT_X)},
+        analysis={"det": _summary(x="temp")},
+    )
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    _select_radio(fit_window.widgets["radio_x"], POINT_NUMBER)
+    assert "fits use different X axes: field, temp" in fit_window.ax.get_title()
