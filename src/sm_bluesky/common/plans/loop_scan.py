@@ -4,7 +4,7 @@ from typing import Any
 
 import bluesky.plans as bp
 import numpy as np
-from bluesky.protocols import HasName, Readable, NamedMovable 
+from bluesky.protocols import HasName, NamedMovable, Readable
 from bluesky.utils import CustomPlanMetadata, MsgGenerator, get_hinted_fields, plan
 
 
