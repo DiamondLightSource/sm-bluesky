@@ -217,7 +217,7 @@ async def test_loop_step_scan_forward_and_return_single_run(
 async def test_loop_step_scan_strips_movable_from_detectors(
     run_engine: RunEngine,
     run_engine_documents: Mapping[str, list[dict]],
-    sim_stage_step: SimStage,
+    sim_stage_step: XYZStage,
     fake_detector: SimDetector,
     include_detector: bool,
 ) -> None:
@@ -237,7 +237,7 @@ async def test_loop_step_scan_strips_movable_from_detectors(
 async def test_loop_step_scan_start_metadata_and_hints(
     run_engine: RunEngine,
     run_engine_documents: Mapping[str, list[dict]],
-    sim_stage_step: SimStage,
+    sim_stage_step: XYZStage,
     use_signal: bool,
 ) -> None:
     if use_signal:
