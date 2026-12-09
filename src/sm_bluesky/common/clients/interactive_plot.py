@@ -490,6 +490,7 @@ class InteractivePlotWindow:
             return
         self.active_fit_states[kind] = not self.active_fit_states[kind]
         if self.active_fit_states[kind]:
+            self._manual_x = None
             self._select_fit_x()
         self.draw_plot()
 
