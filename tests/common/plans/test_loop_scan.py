@@ -2,8 +2,8 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 from bluesky.run_engine import RunEngine
-from ophyd_async.core import init_devices, soft_signal_rw
 from dodal.devices.motors import XYZStage
+from ophyd_async.core import init_devices, soft_signal_rw
 from ophyd_async.testing import assert_emitted
 
 from sm_bluesky.common.plans import loop_step_scan
@@ -218,7 +218,7 @@ async def test_loop_step_scan_strips_movable_from_detectors(
     run_engine: RunEngine,
     run_engine_documents: Mapping[str, list[dict]],
     sim_stage_step: XYZStage,
-    fake_detector: SimDetector,
+    fake_detector: FakeDetector,
     include_detector: bool,
 ) -> None:
     detectors = (
@@ -246,7 +246,7 @@ async def test_loop_step_scan_start_metadata_and_hints(
     else:
         movable = sim_stage_step.x
 
-    run_engine(loop_step_scan([], movable, 0.0, 0.2, 0.1))
+    run_engine(loop_step_scan([], movable, 0.0, 0.2, 0.1))  # pyright: ignore[reportArgumentType]
 
     start_doc = run_engine_documents["start"][0]
     assert start_doc["hints"]["dimensions"] == [([movable.name], "primary")]
