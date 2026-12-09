@@ -4,7 +4,7 @@ from typing import Any
 
 import bluesky.plans as bp
 import numpy as np
-from bluesky.protocols import HasName, Movable, Readable
+from bluesky.protocols import HasName, Readable, NamedMovable 
 from bluesky.utils import CustomPlanMetadata, MsgGenerator, get_hinted_fields, plan
 
 
@@ -64,7 +64,7 @@ def _generate_loop_positions(
 @plan
 def loop_step_scan(
     detectors: Sequence[Readable],
-    movable: Movable[float],
+    movable: NamedMovable[float],
     start: float | Sequence[float],
     stop: float | Sequence[float],
     step_size: float | Sequence[float],
