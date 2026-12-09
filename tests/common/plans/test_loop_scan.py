@@ -217,34 +217,32 @@ async def test_loop_step_scan_forward_and_return_single_run(
 async def test_loop_step_scan_strips_movable_from_detectors(
     run_engine: RunEngine,
     run_engine_documents: Mapping[str, list[dict]],
-    sim_stage_step: XYZStage,
+    sim_stage: XYZStage,
     fake_detector: FakeDetector,
     include_detector: bool,
 ) -> None:
-    detectors = (
-        [fake_detector, sim_stage_step.x] if include_detector else [sim_stage_step.x]
-    )
-    run_engine(loop_step_scan(detectors, sim_stage_step.x, 0.0, 0.2, 0.1))
+    detectors = [fake_detector, sim_stage.x] if include_detector else [sim_stage.x]
+    run_engine(loop_step_scan(detectors, sim_stage.x, 0.0, 0.2, 0.1))
 
     start_doc = run_engine_documents["start"][0]
     expected_detectors = [fake_detector.name] if include_detector else []
     assert start_doc["detectors"] == expected_detectors
-    assert start_doc["motors"] == [sim_stage_step.x.name]
-    assert sim_stage_step.x.name not in start_doc["detectors"]
+    assert start_doc["motors"] == [sim_stage.x.name]
+    assert sim_stage.x.name not in start_doc["detectors"]
 
 
 @pytest.mark.parametrize("use_signal", [False, True])
 async def test_loop_step_scan_start_metadata_and_hints(
     run_engine: RunEngine,
     run_engine_documents: Mapping[str, list[dict]],
-    sim_stage_step: XYZStage,
+    sim_stage: XYZStage,
     use_signal: bool,
 ) -> None:
     if use_signal:
         async with init_devices(mock=True):
             movable = soft_signal_rw(float, initial_value=0.0, name="halbach-field")
     else:
-        movable = sim_stage_step.x
+        movable = sim_stage.x
 
     run_engine(loop_step_scan([], movable, 0.0, 0.2, 0.1))  # pyright: ignore[reportArgumentType]
 
