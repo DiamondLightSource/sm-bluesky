@@ -321,10 +321,9 @@ class InteractivePlotWindow:
         records = [self.scans_source[s] for s in self.active_scans]
         metas_with_axes = [r.meta for r in records if r.meta.scan_axes]
 
-        gaussian_fitted = {
-            f for r in records for f, s in list(r.analysis.items()) if s.gaussian
-        }
-        fitted = {f for r in records for f in list(r.analysis)}
+        analyses = [item for r in records for item in list(r.analysis.items())]
+        gaussian_fitted = {f for f, s in analyses if s.gaussian}
+        fitted = {f for f, _ in analyses}
         detectors = {f for r in records for f in r.meta.detector_fields}
         non_axes = {
             f for f in fields if any(not m.is_scan_axis(f) for m in metas_with_axes)
@@ -341,6 +340,8 @@ class InteractivePlotWindow:
         self.ax_x.set_title("X Axis", fontsize=10, fontweight="bold")
         fields = self.get_active_fields()
         x_options = [POINT_NUMBER] + fields
+        if self._manual_x not in x_options:
+            self._manual_x = None
 
         active_x_idx = 0
         if old_x in x_options:
@@ -509,7 +510,6 @@ class InteractivePlotWindow:
         radio = self.widgets["radio_x"]
         labels = [t.get_text() for t in radio.labels]
         if fit_x in labels and radio.value_selected != fit_x:
-            # Callers redraw afterwards, so do not fire on_x_change here.
             radio.eventson = False
             radio.set_active(labels.index(fit_x))
             radio.eventson = True
@@ -760,7 +760,6 @@ class InteractivePlotWindow:
                 *metrics[:MAX_FIT_METRICS],
                 f"+{hidden} more (see scans[...].analysis)",
             ]
-        # Fit metrics form the legend title, so the two can never overlap.
         self.ax.legend(
             handles + deriv_handles,
             labels + deriv_labels,
@@ -889,8 +888,6 @@ class InteractivePlotWindow:
         if fields_changed:
             self._last_seen_fields = current_fields
 
-        # list() snapshots in C, so fits added by the event thread mid-loop
-        # cannot raise "dictionary changed size during iteration".
         current_analysis = tuple(
             (s_id, y_field, summary)
             for s_id in self.get_ordered_active_scans()
