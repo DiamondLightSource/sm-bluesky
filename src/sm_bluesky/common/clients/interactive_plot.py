@@ -79,7 +79,7 @@ class InteractivePlotWindow:
     Provides UI controls to select active scans, switch between 1D line,
     2D grid heatmap, and 2D contour plot modes, toggle logarithmic scaling
     and fit curves from each scan's ``analysis``can be overlaid on the selected
-    Y channels: fits are drawn only against the X they were fitted on,
+    Y channels: fits are drawn only against the X they were fitted on.
 
     Parameters
     ----------
