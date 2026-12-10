@@ -43,7 +43,6 @@ AX_1D = (0.09, 0.10, 0.63, 0.83)
 AX_1D_TWIN = (0.09, 0.10, 0.58, 0.83)
 AX_2D = (0.09, 0.10, 0.56, 0.83)
 AX_CBAR = (0.670, 0.10, 0.020, 0.83)
-# Side-panel rectangles (left, bottom, width, height) in figure coordinates.
 PANEL_FIXED = {
     "scan_txt": (0.76, 0.920, 0.21, 0.035),
     "scan": (0.76, 0.735, 0.21, 0.145),
@@ -78,13 +77,9 @@ class InteractivePlotWindow:
     """Interactive Matplotlib window for live plotting of 1D and 2D scan data.
 
     Provides UI controls to select active scans, switch between 1D line,
-    2D grid heatmap, and 2D contour plot modes, toggle logarithmic scaling,
-    and choose X/Y/Z data channels. In 1D mode, fit curves from each scan's
-    ``analysis`` (Gaussian fit, d/dx, d²/dx²) can be overlaid on the selected
+    2D grid heatmap, and 2D contour plot modes, toggle logarithmic scaling
+    and fit curves from each scan's ``analysis``can be overlaid on the selected
     Y channels: fits are drawn only against the X they were fitted on,
-    derivatives use a right-hand axis, and the legend lists the fit metrics. The
-    default Y channel prefers a successfully fitted channel, then a hinted
-    detector.
 
     Parameters
     ----------
@@ -123,7 +118,6 @@ class InteractivePlotWindow:
 
         self.active_y_states: dict[str, bool] = {}
         self._auto_default_y: str | None = None
-        # X picked by the user in 1D mode; automatic fit-X switching respects it.
         self._manual_x: str | None = None
         self.active_fit_states: dict[FitCurve, bool] = dict.fromkeys(FitCurve, False)
         self.last_seen_points: dict[Any, int] = {}
@@ -142,9 +136,8 @@ class InteractivePlotWindow:
         self.ax.set_position(AX_1D)
         self.ax_deriv = self.ax.twinx()
         self.ax_deriv.set_visible(False)
-        # Keep the main axis (data, legend, fit box) above the derivative axis.
         self.ax.set_zorder(self.ax_deriv.get_zorder() + 1)
-
+        # Positioning
         self.ax_scan_txt = plt.axes(PANEL_FIXED["scan_txt"])
         self.ax_scan = plt.axes(PANEL_FIXED["scan"])
         self.ax_scan_btn = plt.axes(PANEL_FIXED["scan_btn"])
@@ -187,7 +180,7 @@ class InteractivePlotWindow:
             self.active_scans.add(s_id)
             self.widgets["text_box"].set_val("")
             self.build_ui()
-            self._select_fit_x()
+            self._select_fit_x_axis()
             self.draw_plot()
         else:
             click.secho(f"Scan '{s_id}' not found.", fg="red")
@@ -443,7 +436,7 @@ class InteractivePlotWindow:
         except ValueError:
             return
         self.build_ui()
-        self._select_fit_x()
+        self._select_fit_x_axis()
         self.draw_plot()
 
     def on_log_toggle(self, label: str | None) -> None:
@@ -479,7 +472,7 @@ class InteractivePlotWindow:
             self._auto_default_y = None
             self.active_y_states[label] = not self.active_y_states.get(label, False)
             if self.active_y_states[label]:
-                self._select_fit_x()
+                self._select_fit_x_axis()
         self.draw_plot()
 
     def on_fit_toggle(self, label: str | None) -> None:
@@ -491,10 +484,10 @@ class InteractivePlotWindow:
         self.active_fit_states[kind] = not self.active_fit_states[kind]
         if self.active_fit_states[kind]:
             self._manual_x = None
-            self._select_fit_x()
+            self._select_fit_x_axis()
         self.draw_plot()
 
-    def _select_fit_x(self) -> None:
+    def _select_fit_x_axis(self) -> None:
         """Select the fits' X channel in 1D mode when any fit curve is enabled."""
         if (
             self.mode != PlotMode.LINE_1D
@@ -535,7 +528,7 @@ class InteractivePlotWindow:
                     self.active_scans.add(s)
                 break
         self.build_ui()
-        self._select_fit_x()
+        self._select_fit_x_axis()
         self.draw_plot()
 
     def draw_plot(self) -> None:
@@ -933,7 +926,7 @@ class InteractivePlotWindow:
             self.build_ui()
 
         if analysis_changed:
-            self._select_fit_x()
+            self._select_fit_x_axis()
 
         if needs_redraw:
             self.draw_plot()
