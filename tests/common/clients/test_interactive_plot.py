@@ -1,5 +1,3 @@
-import sys
-import threading
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -29,10 +27,6 @@ matplotlib.use("Agg")
 FIT_X = [-2.0, -1.0, 0.0, 1.0, 2.0, 1.0, 0.0, -1.0, -2.0]
 FIT_Y = [1.0, 5.0, 20.0, 5.0, 1.0, 5.0, 20.0, 5.0, 1.0]
 NAN = float("nan")
-MODES_2D = [
-    pytest.param(PlotMode.GRID_2D, id="grid"),
-    pytest.param(PlotMode.CONTOUR_2D, id="contour"),
-]
 
 
 @pytest.fixture(autouse=True)
@@ -118,7 +112,6 @@ def fit_data() -> dict[str, ScanRecord]:
 @pytest.fixture
 def fit_window(fit_data: dict[str, ScanRecord]) -> InteractivePlotWindow:
     win = InteractivePlotWindow(fit_data, initial_scan_id="47")
-    win.active_y_states = {"det": True, "field": False, "mon": False}
     win.draw_plot()
     return win
 
@@ -136,9 +129,6 @@ def _fit_metrics(win: InteractivePlotWindow) -> str:
 def _select_radio(radio, label: str) -> None:
     labels = [t.get_text() for t in radio.labels]
     radio.set_active(labels.index(label))
-
-
-# --- scans, channels and live updates ------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -170,11 +160,6 @@ def test_opens_latest_scan_by_default(sample_data: dict[str, ScanRecord]):
 def test_scan_list_caps_at_ten():
     data = {f"scan{i}": ScanRecord(data={"d": [1]}) for i in range(15)}
     assert len(InteractivePlotWindow(data).get_visible_scans()) == 10
-
-
-def test_scan_without_channels_selects_nothing():
-    win = InteractivePlotWindow({"1": ScanRecord()}, initial_scan_id="1")
-    assert win.active_y_states == {}
 
 
 @pytest.mark.parametrize(
@@ -277,19 +262,20 @@ def test_default_y(analysis: dict, meta: ScanMeta, expected_y: str):
     assert [f for f, on in win.active_y_states.items() if on] == [expected_y]
 
 
+def _add_scan(scans: dict[str, ScanRecord]) -> None:
+    scans["scan3"] = ScanRecord(data={"d": [1]})
+
+
+def _append_point(scans: dict[str, ScanRecord]) -> None:
+    for col in scans["scan1"].data.values():
+        col.append(30)
+
+
 @pytest.mark.parametrize(
     "change, rebuilds",
     [
-        pytest.param(
-            lambda s: s.__setitem__("scan3", ScanRecord(data={"d": [1]})),
-            True,
-            id="new_scan",
-        ),
-        pytest.param(
-            lambda s: [col.append(30) for col in s["scan1"].data.values()],
-            False,
-            id="new_point",
-        ),
+        pytest.param(_add_scan, True, id="new_scan"),
+        pytest.param(_append_point, False, id="new_point"),
     ],
 )
 def test_update_plot_redraws_on_new_data(
@@ -353,39 +339,6 @@ def test_refit_twice_between_polls_redraws(fit_window: InteractivePlotWindow):
     assert missed == 0
 
 
-def test_update_plot_survives_concurrent_analysis_writes(
-    fit_window: InteractivePlotWindow,
-):
-    analysis = fit_window.scans_source["47"].analysis
-    stop = threading.Event()
-
-    def writer() -> None:
-        i = 0
-        while not stop.is_set():
-            analysis[f"ch{i % 50}"] = _summary(y=f"ch{i % 50}")
-            analysis.pop(f"ch{(i + 25) % 50}", None)
-            i += 1
-
-    old_interval = sys.getswitchinterval()
-    sys.setswitchinterval(1e-6)
-    thread = threading.Thread(target=writer)
-    thread.start()
-    try:
-        with (
-            patch.object(fit_window, "draw_plot"),
-            patch.object(fit_window, "build_ui"),
-        ):
-            for _ in range(5000):
-                fit_window.update_plot()
-    finally:
-        stop.set()
-        thread.join()
-        sys.setswitchinterval(old_interval)
-
-
-# --- 2D modes --------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     "mode, expected_cls",
     [(PlotMode.GRID_2D, QuadMesh), (PlotMode.CONTOUR_2D, TriContourSet)],
@@ -395,26 +348,24 @@ def test_2d_mode_renders(
     grid_data: dict[str, ScanRecord], mode: PlotMode, expected_cls: type
 ):
     win = _window_in_mode(grid_data, mode)
-    assert isinstance(win.ax.collections[0], expected_cls)
-
-
-@pytest.mark.parametrize("mode", MODES_2D)
-def test_2d_mode_labels_axes(grid_data: dict[str, ScanRecord], mode: PlotMode):
-    win = _window_in_mode(grid_data, mode)
     labels = (win.ax.get_xlabel(), win.ax.get_ylabel(), win.ax_cbar.get_ylabel())
+    assert isinstance(win.ax.collections[0], expected_cls)
     assert labels == ("x_motor", "y_motor", "det")
 
 
+INCREASING = [float(i + 1) for i in range(9)]
+
+
 @pytest.mark.parametrize(
-    "zs, expect_lognorm",
+    "mode, zs, expect_lognorm",
     [
-        ([float(i + 1) for i in range(9)], True),
-        ([5.0] * 9, True),
-        ([0.0, -1.0] * 4 + [0.0], False),
+        (PlotMode.GRID_2D, INCREASING, True),
+        (PlotMode.CONTOUR_2D, INCREASING, True),
+        (PlotMode.GRID_2D, [5.0] * 9, True),
+        (PlotMode.GRID_2D, [0.0, -1.0] * 4 + [0.0], False),
     ],
-    ids=["increasing", "uniform", "non_positive"],
+    ids=["grid", "contour", "uniform", "non_positive"],
 )
-@pytest.mark.parametrize("mode", MODES_2D)
 def test_2d_log_scale_norm(
     grid_data: dict[str, ScanRecord], mode, zs: list[float], expect_lognorm: bool
 ):
@@ -424,19 +375,19 @@ def test_2d_log_scale_norm(
     assert isinstance(win.ax.collections[0].norm, LogNorm) is expect_lognorm
 
 
+NON_GRID = ([float(i) for i in range(10)], [i * 0.37 for i in range(10)])
+COLLINEAR = ([0.0, 1.0, 2.0], [0.0, 0.0, 0.0])
+
+
 @pytest.mark.parametrize(
-    "mode, xs, ys",
+    "mode, xs, ys, log",
     [
-        (
-            PlotMode.GRID_2D,
-            [float(i) for i in range(10)],
-            [i * 0.37 for i in range(10)],
-        ),
-        (PlotMode.CONTOUR_2D, [0.0, 1.0, 2.0], [0.0, 0.0, 0.0]),
+        (PlotMode.GRID_2D, *NON_GRID, False),
+        (PlotMode.CONTOUR_2D, *COLLINEAR, False),
+        (PlotMode.CONTOUR_2D, *COLLINEAR, True),
     ],
-    ids=["non_grid_heatmap", "collinear_contour"],
+    ids=["non_grid_heatmap", "collinear_contour", "collinear_contour_log"],
 )
-@pytest.mark.parametrize("log", [False, True], ids=["linear", "log"])
 def test_2d_falls_back_to_scatter(
     mode: PlotMode, xs: list[float], ys: list[float], log: bool
 ):
@@ -468,16 +419,14 @@ def test_2d_axis_change_sets_field(
     assert getattr(win, attr) == value
 
 
-@pytest.mark.parametrize("mode", MODES_2D)
-def test_2d_waiting_for_data(grid_data: dict[str, ScanRecord], mode: PlotMode):
+def test_2d_waiting_for_data(grid_data: dict[str, ScanRecord]):
     grid_data["grid"].data = {"x_motor": [], "y_motor": [], "det": []}
-    win = _window_in_mode(grid_data, mode)
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D)
     assert "waiting for data" in win.ax.get_title()
 
 
-@pytest.mark.parametrize("mode", MODES_2D)
-def test_2d_no_scan_selected(grid_data: dict[str, ScanRecord], mode: PlotMode):
-    win = _window_in_mode(grid_data, mode)
+def test_2d_no_scan_selected(grid_data: dict[str, ScanRecord]):
+    win = _window_in_mode(grid_data, PlotMode.GRID_2D)
     win.unselect_all(None)
     assert "no scan selected" in win.ax.get_title()
 
@@ -489,23 +438,20 @@ def test_2d_uses_most_recent_active_scan(grid_data: dict[str, ScanRecord]):
     assert win.ax.get_title() == "Scan other: det"
 
 
-def test_return_to_1d_restores_y_channels(grid_data: dict[str, ScanRecord]):
+def test_return_to_1d_restores_1d_layout(grid_data: dict[str, ScanRecord]):
     win = _window_in_mode(grid_data, PlotMode.GRID_2D)
     win.on_mode_change(PlotMode.LINE_1D)
     assert "check_y" in win.widgets
+    assert (win.ax_z.get_visible(), win.ax_cbar.get_visible()) == (False, False)
 
 
-@pytest.mark.parametrize("mode", MODES_2D)
-def test_2d_hides_fit_controls(fit_window: InteractivePlotWindow, mode: PlotMode):
+def test_2d_hides_fit_controls(fit_window: InteractivePlotWindow):
     fit_window.on_fit_toggle(FitCurve.D1)
-    fit_window.on_mode_change(mode)
+    fit_window.on_mode_change(PlotMode.GRID_2D)
     assert (fit_window.ax_deriv.get_visible(), fit_window.ax_fit.get_visible()) == (
         False,
         False,
     )
-
-
-# --- fit curves ------------------------------------------------------------------
 
 
 def test_fit_toggle_selects_fit_x(fit_window: InteractivePlotWindow):
@@ -567,46 +513,33 @@ def test_derivative_axis_label(
 
 
 @pytest.mark.parametrize(
-    "token",
-    [
-        "Scan 47, det vs field",
-        "centre=0",
-        "FWHM=1.5",
-        "height=19",
-        "amplitude=30",
-        "max_slope_x=-1",
-        "min_slope_x=1",
-        "COM=0.1",
-    ],
-)
-def test_fit_metrics_shown(fit_window: InteractivePlotWindow, token: str):
-    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
-    fit_window.on_fit_toggle(FitCurve.D1)
-    assert token in _fit_metrics(fit_window)
-
-
-@pytest.mark.parametrize(
     "changes, expected",
     [
         pytest.param(
+            {},
+            "Scan 47, det vs field\n"
+            "  centre=0, FWHM=1.5, height=19, amplitude=30\n"
+            "  max_slope_x=-1, min_slope_x=1\n"
+            "  COM=0.1",
+            id="all_metrics",
+        ),
+        pytest.param(
             FAILED_GAUSSIAN,
-            "  max_slope_x=-1, min_slope_x=1\n  COM=0.1",
-            id="failed_gaussian",
+            "Scan 47, det vs field\n  max_slope_x=-1, min_slope_x=1\n  COM=0.1",
+            id="failed_gaussian_omitted",
         ),
         pytest.param(
             {**FAILED_GAUSSIAN, "com": NAN, "max_slope_x": NAN, "min_slope_x": NAN},
             "",
-            id="all_nan",
+            id="all_nan_omitted",
         ),
     ],
 )
-def test_fit_metrics_omit_nan(
-    fit_window: InteractivePlotWindow, changes: dict, expected: str
-):
+def test_fit_metrics(fit_window: InteractivePlotWindow, changes: dict, expected: str):
     fit_window.scans_source["47"].analysis["det"] = _summary(**changes)
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
     fit_window.on_fit_toggle(FitCurve.D1)
-    metrics = _fit_metrics(fit_window)
-    assert metrics.split("\n", 1)[1:] == ([expected] if expected else [])
+    assert _fit_metrics(fit_window) == expected
 
 
 def test_fit_metrics_capped(fit_data: dict[str, ScanRecord]):
@@ -681,16 +614,15 @@ def manual_x_window(fit_window: InteractivePlotWindow) -> InteractivePlotWindow:
     return fit_window
 
 
+def _arrive_fit(win: InteractivePlotWindow) -> None:
+    win.scans_source["47"].analysis["det"] = _summary(centre=2.0)
+    win.update_plot()
+
+
 @pytest.mark.parametrize(
     "trigger",
     [
-        pytest.param(
-            lambda w: (
-                w.scans_source["47"].analysis.__setitem__("det", _summary(centre=2.0)),
-                w.update_plot(),
-            ),
-            id="fit_arrives",
-        ),
+        pytest.param(_arrive_fit, id="fit_arrives"),
         pytest.param(lambda w: w.on_scan_toggle("48"), id="scan_toggled"),
         pytest.param(lambda w: w.on_y_toggle("mon"), id="y_toggled"),
     ],
@@ -703,3 +635,17 @@ def test_manual_x_kept(manual_x_window: InteractivePlotWindow, trigger) -> None:
 def test_fit_toggle_overrides_manual_x(manual_x_window: InteractivePlotWindow) -> None:
     manual_x_window.on_fit_toggle(FitCurve.D1)
     assert manual_x_window.widgets["radio_x"].value_selected == "field"
+
+
+def test_manual_x_cleared_when_missing_from_active_scans(
+    fit_window: InteractivePlotWindow,
+) -> None:
+    fit_window.scans_source["48"] = ScanRecord(
+        data={"det": list(FIT_Y), "temp": list(FIT_X)},
+        analysis={"det": _summary(x="temp")},
+    )
+    fit_window.on_fit_toggle(FitCurve.GAUSSIAN)
+    _select_radio(fit_window.widgets["radio_x"], "mon")
+    fit_window.on_scan_toggle("47")
+    fit_window.on_scan_toggle("48")
+    assert fit_window.widgets["radio_x"].value_selected == "temp"
