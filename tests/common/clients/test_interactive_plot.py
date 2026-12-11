@@ -13,6 +13,7 @@ from sm_bluesky.common.clients.interactive_plot import (
     InteractivePlotWindow,
     PlotMode,
 )
+from sm_bluesky.common.clients.scan_models import ScanRecord
 
 matplotlib.use("Agg")
 
@@ -20,8 +21,10 @@ matplotlib.use("Agg")
 @pytest.fixture
 def sample_data():
     return {
-        "scan1": {"Point number": [1, 2], "motor1": [0.1, 0.2], "det1": [10, 20]},
-        "scan2": {"Point number": [1], "motor2": [0.5], "det1": [15]},
+        "scan1": ScanRecord(
+            data={"Point number": [1, 2], "motor1": [0.1, 0.2], "det1": [10, 20]}
+        ),
+        "scan2": ScanRecord(data={"Point number": [1], "motor2": [0.5], "det1": [15]}),
     }
 
 
@@ -56,7 +59,7 @@ def test_get_active_fields(window: InteractivePlotWindow):
 
 
 def test_get_visible_scans(window: InteractivePlotWindow):
-    large_data = {f"scan{i}": {"Point number": [1]} for i in range(15)}
+    large_data = {f"scan{i}": ScanRecord(data={"Point number": [1]}) for i in range(15)}
     win = InteractivePlotWindow(large_data)
     win.active_scans.add("scan1")
     win.active_scans.add("scan10")
@@ -121,7 +124,7 @@ def test_on_scan_toggle(window: InteractivePlotWindow):
 
 
 def test_update_plot(window: InteractivePlotWindow):
-    window.data_source["scan3"] = {"Point number": [1]}
+    window.scans_source["scan3"] = ScanRecord(data={"Point number": [1]})
     with (
         patch.object(window, "build_ui") as mock_build,
         patch.object(window, "draw_plot") as mock_draw,
@@ -133,7 +136,7 @@ def test_update_plot(window: InteractivePlotWindow):
     assert "scan3" in window.scans
     assert "scan3" in window.active_scans
 
-    window.data_source["scan3"]["Point number"].append(2)
+    window.scans_source["scan3"].data["Point number"].append(2)
     with (
         patch.object(window, "build_ui") as mock_build,
         patch.object(window, "draw_plot") as mock_draw,
@@ -161,7 +164,7 @@ def test_draw_with_x_choice(window: InteractivePlotWindow):
 
 
 def test_build_ui_explicitly(window: InteractivePlotWindow):
-    window.data_source["scan1"]["brand_new_motor"] = [5, 10]
+    window.scans_source["scan1"].data["brand_new_motor"] = [5, 10]
     assert "brand_new_motor" not in window.active_y_states
     window.build_ui()
     assert "brand_new_motor" in window.active_y_states
@@ -191,12 +194,14 @@ def grid_data():
     xs = [0.0, 1.0, 2.0] * 3
     ys = [0.0] * 3 + [1.0] * 3 + [2.0] * 3
     return {
-        "grid": {
-            "x_motor": xs,
-            "y_motor": ys,
-            "det": [float(i) for i in range(9)],
-        },
-        "other": {"x_motor": [0.0], "y_motor": [0.0], "det": [1.0]},
+        "grid": ScanRecord(
+            data={
+                "x_motor": xs,
+                "y_motor": ys,
+                "det": [float(i) for i in range(9)],
+            }
+        ),
+        "other": ScanRecord(data={"x_motor": [0.0], "y_motor": [0.0], "det": [1.0]}),
     }
 
 
@@ -248,7 +253,7 @@ def test_2d_falls_back_to_scatter_when_not_on_a_grid(
     grid_window: InteractivePlotWindow,
 ):
     win = grid_window
-    scan = win.data_source["grid"]
+    scan = win.scans_source["grid"].data
     scan["x_motor"] = [float(i) for i in range(10)]
     scan["y_motor"] = [i * 0.37 for i in range(10)]
     scan["det"] = [float(i) for i in range(10)]
@@ -310,7 +315,7 @@ def test_2d_no_scan_selected(grid_window: InteractivePlotWindow):
 
 def test_2d_waiting_for_data(grid_data):
     plt.close("all")
-    grid_data["grid"] = {"x_motor": [], "y_motor": [], "det": []}
+    grid_data["grid"] = ScanRecord(data={"x_motor": [], "y_motor": [], "det": []})
     win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.GRID_2D)
     assert len(win.ax.collections) == 0
@@ -320,7 +325,7 @@ def test_2d_waiting_for_data(grid_data):
 
 def test_2d_incomplete_rows_and_mismatched_columns(grid_window: InteractivePlotWindow):
     win = grid_window
-    win.data_source["grid"]["det"] = [1.0, 2.0, 3.0, 4.0]
+    win.scans_source["grid"].data["det"] = [1.0, 2.0, 3.0, 4.0]
     win.draw_plot()
     assert _filled_cells(win) == 4
 
@@ -329,7 +334,7 @@ def test_2d_update_plot_picks_up_new_points(grid_window: InteractivePlotWindow):
     win = grid_window
     win.update_plot()
     n_before = _filled_cells(win)
-    for column in win.data_source["grid"].values():
+    for column in win.scans_source["grid"].data.values():
         column.append(9.0)
     win.update_plot()
     assert _filled_cells(win) == n_before + 1
@@ -373,7 +378,7 @@ def test_1d_x_change_does_not_touch_2d_state(window: InteractivePlotWindow):
 
 def test_2d_single_field_scan_defaults(grid_data):
     plt.close("all")
-    grid_data["grid"] = {"only": [1.0, 2.0]}
+    grid_data["grid"] = ScanRecord(data={"only": [1.0, 2.0]})
     win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.GRID_2D)
     assert (win.x_field, win.y_field, win.z_field) == ("only", "only", "only")
@@ -405,11 +410,13 @@ def test_contour_draw_with_colorbar(grid_data):
 
 def test_contour_draw_fallback_collinear(grid_data):
     plt.close("all")
-    grid_data["grid"] = {
-        "x_motor": [0.0, 1.0, 2.0],
-        "y_motor": [0.0, 0.0, 0.0],
-        "det": [1.0, 2.0, 3.0],
-    }
+    grid_data["grid"] = ScanRecord(
+        data={
+            "x_motor": [0.0, 1.0, 2.0],
+            "y_motor": [0.0, 0.0, 0.0],
+            "det": [1.0, 2.0, 3.0],
+        }
+    )
     win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.CONTOUR_2D)
     assert win.ax_cbar.get_visible()
@@ -431,7 +438,7 @@ def test_contour_no_scan_selected(grid_data):
 
 def test_contour_waiting_for_data(grid_data):
     plt.close("all")
-    grid_data["grid"] = {"x_motor": [], "y_motor": [], "det": []}
+    grid_data["grid"] = ScanRecord(data={"x_motor": [], "y_motor": [], "det": []})
     win = InteractivePlotWindow(grid_data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.CONTOUR_2D)
     assert "waiting for data" in win.ax.get_title()
@@ -467,7 +474,7 @@ def test_1d_log_scale(window: InteractivePlotWindow):
 
 def test_1d_log_scale_non_positive():
     plt.close("all")
-    data = {"1": {"y1": [-5, 0], "y2": [-1, -2]}}
+    data = {"1": ScanRecord(data={"y1": [-5, 0], "y2": [-1, -2]})}
     win = InteractivePlotWindow(data, initial_scan_id="1")
     win.on_log_toggle("Log Scale")
     assert win.ax.get_yscale() == "linear"
@@ -498,11 +505,13 @@ def test_2d_log_scale_contour(grid_data):
 def test_2d_log_scale_non_positive():
     plt.close("all")
     data = {
-        "grid": {
-            "x": [0, 1, 0, 1],
-            "y": [0, 0, 1, 1],
-            "det": [0.0, -1.0, -2.0, 0.0],
-        }
+        "grid": ScanRecord(
+            data={
+                "x": [0, 1, 0, 1],
+                "y": [0, 0, 1, 1],
+                "det": [0.0, -1.0, -2.0, 0.0],
+            }
+        )
     }
     win = InteractivePlotWindow(data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.GRID_2D)
@@ -515,11 +524,13 @@ def test_2d_log_scale_non_positive():
 def test_2d_log_scale_uniform_positive():
     plt.close("all")
     data = {
-        "grid": {
-            "x": [0, 1, 0, 1],
-            "y": [0, 0, 1, 1],
-            "det": [10.0, 10.0, 10.0, 10.0],
-        }
+        "grid": ScanRecord(
+            data={
+                "x": [0, 1, 0, 1],
+                "y": [0, 0, 1, 1],
+                "det": [10.0, 10.0, 10.0, 10.0],
+            }
+        )
     }
     win = InteractivePlotWindow(data, initial_scan_id="grid")
     win.on_mode_change(PlotMode.GRID_2D)
@@ -546,11 +557,13 @@ def test_log_scale_persists_across_mode_changes(grid_data):
 def test_2d_log_scale_contour_single_decade():
     plt.close("all")
     data = {
-        "scan": {
-            "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
-            "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
-            "det": [1e8, 2e8, 3e8, 4e8, 5e8, 6e8, 7e8, 8e8, 9e8],
-        }
+        "scan": ScanRecord(
+            data={
+                "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
+                "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
+                "det": [1e8, 2e8, 3e8, 4e8, 5e8, 6e8, 7e8, 8e8, 9e8],
+            }
+        )
     }
     win = InteractivePlotWindow(data, initial_scan_id="scan")
     win.on_mode_change(PlotMode.CONTOUR_2D)
@@ -565,11 +578,13 @@ def test_2d_contour_large_z_overflow():
     and default to scatter"""
     plt.close("all")
     data = {
-        "scan": {
-            "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
-            "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
-            "det": [1e8, 5e8, 4.5e9, 2e8, 3e9, 1e9, 4e8, 2.5e9, 3.5e19],
-        }
+        "scan": ScanRecord(
+            data={
+                "x": [0, 1, 2, 0, 1, 2, 0, 1, 2],
+                "y": [0, 0, 0, 1, 1, 1, 2, 2, 2],
+                "det": [1e8, 5e8, 4.5e9, 2e8, 3e9, 1e9, 4e8, 2.5e9, 3.5e19],
+            }
+        )
     }
     win = InteractivePlotWindow(data, initial_scan_id="scan")
     win.on_mode_change(PlotMode.CONTOUR_2D)
@@ -603,18 +618,20 @@ def test_invalid_cmap_fallback(grid_data):
 def test_analysis_fields_filtered_in_1d_and_2d():
     plt.close("all")
     data = {
-        "scan1": {
-            "pgm-energy": [1.0, 2.0, 3.0, 4.0],
-            "det1": [10.0, 50.0, 20.0, 5.0],
-            "gaussian": [11.0, 48.0, 21.0, 6.0],
-            "d1": [40.0, 5.0, -22.5, -15.0],
-            "d2": [-35.0, -31.25, -10.0, 7.5],
-            "centre": [2.2],
-            "com": [2.3],
-            "zero_crossing": [2.2],
-            "max_slope_x": [1.0],
-            "min_slope_x": [3.0],
-        }
+        "scan1": ScanRecord(
+            data={
+                "pgm-energy": [1.0, 2.0, 3.0, 4.0],
+                "det1": [10.0, 50.0, 20.0, 5.0],
+                "gaussian": [11.0, 48.0, 21.0, 6.0],
+                "d1": [40.0, 5.0, -22.5, -15.0],
+                "d2": [-35.0, -31.25, -10.0, 7.5],
+                "centre": [2.2],
+                "com": [2.3],
+                "zero_crossing": [2.2],
+                "max_slope_x": [1.0],
+                "min_slope_x": [3.0],
+            }
+        )
     }
     win = InteractivePlotWindow(data, initial_scan_id="scan1")
 

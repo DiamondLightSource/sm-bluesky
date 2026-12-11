@@ -1,14 +1,26 @@
+import json
+import math
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from blueapi.config import ApplicationConfig
 from blueapi.core import DataEvent
 
-from sm_bluesky.common.clients.blueapi_session import (
-    BlueAPISession,
-    FitResult,
-    LastFit,
-)
+from sm_bluesky.common.clients.blueapi_session import BlueAPISession, LastFit
+from sm_bluesky.common.clients.scan_models import ScanMeta, ScanRecord
+
+X_VALS = [float(i) for i in range(1, 11)]
+PEAK = [2.0, 5.0, 15.0, 45.0, 100.0, 45.0, 15.0, 5.0, 2.0, 1.0]
+SMALL_PEAK = [10.5, 11.0, 11.0, 12.5, 17.5, 32.5, 60.0, 32.5, 17.5, 12.5]
+
+START_HINTS = {"dimensions": [[["motor-pos"], "primary"]]}
+DESCRIPTOR_HINTS = {
+    "scalers": {"fields": ["det", "fluo"]},
+    "motor": {"fields": ["motor-pos"]},
+}
 
 
 @pytest.fixture
@@ -18,226 +30,241 @@ def mock_client_class():
 
 
 @pytest.fixture
-def mock_secho():
-    with patch("sm_bluesky.common.clients.blueapi_session.click.secho") as mock:
-        yield mock
-
-
-@pytest.fixture
 def mock_echo():
-    with patch("sm_bluesky.common.clients.blueapi_session.click.echo") as mock:
-        yield mock
+    with (
+        patch("sm_bluesky.common.clients.blueapi_session.click.secho"),
+        patch("sm_bluesky.common.clients.blueapi_session.click.echo") as echo,
+    ):
+        yield echo
 
 
 @pytest.fixture
-def session(
-    mock_client_class: MagicMock, mock_secho: MagicMock, mock_echo: MagicMock
-) -> BlueAPISession:
-    session = BlueAPISession(config=ApplicationConfig())
-    mock_secho.reset_mock()
+def session(mock_client_class: MagicMock, mock_echo: MagicMock) -> BlueAPISession:
+    s = BlueAPISession(config=ApplicationConfig())
     mock_echo.reset_mock()
-    return session
+    return s
 
 
 @pytest.fixture
-def populated_session(session: BlueAPISession) -> BlueAPISession:
-    x_data = [float(i) for i in range(1, 11)]
-    y_data = [2.0, 5.0, 15.0, 45.0, 100.0, 45.0, 15.0, 5.0, 2.0, 1.0]
-    session.data["scan_1"] = {
-        "motor1": x_data,
-        "det1": y_data,
-    }
-    session.current_scan_id = "scan_1"
-    return session
+def callback(session: BlueAPISession, mock_client_class: MagicMock):
+    return mock_client_class.from_config.return_value.add_callback.call_args[0][0]
 
 
-def test_fit_scan_defaults_to_latest_scan_and_auto_resolves_channels(
-    populated_session: BlueAPISession, mock_echo: MagicMock
-) -> None:
-    initial_last_fit = populated_session.last_fit
-    res = populated_session.fit_scan()
+def _start(scan_id: str, hints: dict | None = None, **md: Any) -> DataEvent:
+    doc = {"scan_id": scan_id, "uid": f"uid-{scan_id}", "time": 0, **md}
+    if hints is not None:
+        doc["hints"] = hints
+    return DataEvent(name="start", doc=doc, task_id="task")
 
-    assert isinstance(res, FitResult)
-    assert res.gaussian.success is True
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
-    assert res.gaussian.params["height"] == pytest.approx(100.0, abs=10.0)
-    assert res.com == pytest.approx(5.0, abs=0.2)
-    assert res.df.zero_crossings == [pytest.approx(5.0, abs=0.2)]
-    assert populated_session.last_fit is initial_last_fit
-    assert populated_session.last_fit.centre == pytest.approx(5.0, abs=0.2)
-    assert populated_session.last_fit.com == pytest.approx(5.0, abs=0.2)
-    assert populated_session.last_fit.max_slope_x == pytest.approx(res.df.max_slope_x)
-    assert populated_session.last_fit.min_slope_x == pytest.approx(res.df.min_slope_x)
-    assert populated_session.last_fit.zero_crossing == [pytest.approx(5.0, abs=0.2)]
-    assert any(
-        "Fit" in str(c)
-        and "centre=" in str(c)
-        and "COM=" in str(c)
-        and "zero_crossing=[5.0]" in str(c)
-        for c in mock_echo.call_args_list
+
+def _descriptor(hints: dict, name: str = "primary", uid: str = "desc") -> DataEvent:
+    return DataEvent(
+        name="descriptor",
+        doc={"name": name, "hints": hints, "uid": uid},
+        task_id="task",
     )
 
 
-def test_fit_scan_explicit_scan_id_and_channels(
-    populated_session: BlueAPISession,
+def _event(
+    point: int, data: dict[str, float], descriptor: str | None = None
+) -> DataEvent:
+    doc: dict[str, Any] = {"seq_num": point, "data": data, "time": point}
+    if descriptor is not None:
+        doc["descriptor"] = descriptor
+    return DataEvent(name="event", doc=doc, task_id="task")
+
+
+def _stop() -> DataEvent:
+    return DataEvent(
+        name="stop",
+        doc={"exit_status": "success", "time": 20, "uid": "uid"},
+        task_id="task",
+    )
+
+
+def _run_scan(
+    callback,
+    scan_id: str,
+    columns: dict[str, list[float]],
+    start_hints: dict | None = None,
+    descriptor_hints: dict | None = None,
+    **start_md: Any,
 ) -> None:
-    res = populated_session.fit_scan(scan_id="scan_1", x="motor1", y="det1")
-    assert isinstance(res, FitResult)
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+    callback(_start(scan_id, start_hints, **start_md))
+    if descriptor_hints is not None:
+        callback(_descriptor(descriptor_hints))
+    n_pts = len(next(iter(columns.values())))
+    for i in range(n_pts):
+        callback(_event(i + 1, {k: v[i] for k, v in columns.items()}))
+    callback(_stop())
 
 
-def test_fit_scan_with_user_guess(
-    populated_session: BlueAPISession,
-) -> None:
-    guess = (90.0, 4.8, 1.0, 1.0)
-    res = populated_session.fit_scan(scan_id="scan_1", guess=guess)
-    assert isinstance(res, FitResult)
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+def test_stop_auto_analyses_and_records_meta(session: BlueAPISession, callback) -> None:
+    callback(_descriptor(DESCRIPTOR_HINTS))
+    assert session.scans == {}
+
+    _run_scan(
+        callback,
+        "47",
+        {"det": PEAK, "fluo": SMALL_PEAK, "motor-pos": X_VALS},
+        START_HINTS,
+        DESCRIPTOR_HINTS,
+        plan_name="loop_step_scan",
+        sample="FeCo",
+    )
+    record = session.scans["47"]
+    assert record.meta.start["plan_name"] == "loop_step_scan"
+    assert record.meta.start["sample"] == "FeCo"
+    assert "primary" in record.meta.descriptors
+    assert record.meta.stop["exit_status"] == "success"
+    assert list(record.analysis) == ["det", "fluo"]
+    assert (session.last_fit.x, session.last_fit.y) == ("motor-pos", "det")
 
 
-def test_fit_scan_missing_scan_id_raises_or_warns(
-    populated_session: BlueAPISession,
-) -> None:
-    with pytest.raises((ValueError, KeyError), match="non_existent_999"):
-        populated_session.fit_scan(scan_id="non_existent_999")
+def test_non_primary_stream_events_ignored(session: BlueAPISession, callback) -> None:
+    callback(_start("47", START_HINTS))
+    callback(
+        _descriptor({"motor": {"fields": ["motor-pos"]}}, name="baseline", uid="d-base")
+    )
+    callback(_descriptor(DESCRIPTOR_HINTS, name="primary", uid="d-prim"))
+    callback(_event(1, {"motor-pos": -999.0}, descriptor="d-base"))
+    for i, (x_val, y_val) in enumerate(zip(X_VALS, PEAK, strict=True), start=1):
+        callback(_event(i, {"motor-pos": x_val, "det": y_val}, descriptor="d-prim"))
+    callback(_event(2, {"motor-pos": 999.0}, descriptor="d-base"))
+    callback(_stop())
+
+    record = session.scans["47"]
+    assert "baseline" in record.meta.descriptors
+    assert record.data["motor-pos"] == X_VALS
+    assert record.analysis["det"].centre == pytest.approx(5.0, abs=0.2)
 
 
-def test_fit_scan_with_set_fit_axes(session: BlueAPISession) -> None:
-    x_data = [float(i) for i in range(1, 11)]
-    y_wrong = [1.0] * 10
-    y_peak = [2.0, 5.0, 15.0, 45.0, 100.0, 45.0, 15.0, 5.0, 2.0, 1.0]
-    session.data["scan_multi"] = {
-        "motor1": x_data,
-        "det_noise": y_wrong,
-        "det_roi": y_peak,
-    }
-    session.set_fit_axes(y="det_roi", log_df=True)
-    assert session.log_df is True
-    res = session.fit_scan(scan_id="scan_multi")
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+def test_auto_analyse_disabled_skips_fit(session: BlueAPISession, callback) -> None:
+    session.auto_analyse = False
+    _run_scan(callback, "off", {"m": X_VALS, "det": PEAK})
+    assert session.last_fit == LastFit()
+    assert session.scans["off"].analysis == {}
 
 
-def test_fit_scan_single_channel_falls_back_to_point_number(
+def test_fit_scan_and_set_fit_axes_delegate_and_refresh_plots(
     session: BlueAPISession,
 ) -> None:
-    y_peak = [2.0, 5.0, 15.0, 45.0, 100.0, 45.0, 15.0, 5.0, 2.0, 1.0]
-    session.data["scan_1ch"] = {"det1": y_peak}
-    res = session.fit_scan(scan_id="scan_1ch")
-    assert res.gaussian.best_values["center"] == pytest.approx(5.0, abs=0.2)
+    session.scans["1"] = ScanRecord(
+        data={"m": list(X_VALS), "det": list(PEAK), "fluo": list(SMALL_PEAK)},
+        meta=ScanMeta(start={"motors": ["m"]}),
+    )
+    win = MagicMock()
+    win.fig.number = 1
+    session._active_plot_windows = [win]
+
+    session.set_fit_axes(x="m", y="fluo")
+    with patch(
+        "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
+        return_value=True,
+    ):
+        res = session.fit_scan("1")
+
+    assert (res.x, res.y) == ("m", "fluo")
+    assert session.last_fit.y == "fluo"
+    win.update_plot.assert_called_once()
+    win.fig.canvas.flush_events.assert_called_once()
 
 
-def test_fit_scan_empty_scan_raises(session: BlueAPISession) -> None:
-    session.data["scan_empty"] = {}
-    with pytest.raises(ValueError, match="Scan has no data"):
-        session.fit_scan(scan_id="scan_empty")
-
-
-def test_auto_analyse_enabled_by_default(session: BlueAPISession) -> None:
-    assert session.auto_analyse is True
-    assert session.last_fit == LastFit()
-
-
-def test_auto_analyse_triggers_on_scan_stop(
-    session: BlueAPISession, mock_client_class: MagicMock, mock_echo: MagicMock
+def test_cache_restores_data_meta_and_analysis(
+    mock_client_class: MagicMock, tmp_path: Path
 ) -> None:
-    """When auto_analyse is enabled, completing a scan triggers analysis."""
-    session.auto_analyse = True
-    callback = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
-
-    callback(
-        DataEvent(
-            name="start",
-            doc={"scan_id": "auto_scan_1", "uid": "uid-1", "time": 0},
-            task_id="task-1",
-        )
+    config = ApplicationConfig()
+    original = BlueAPISession(config=config, instrument_session="cache-test")
+    cb = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
+    _run_scan(
+        cb,
+        "88",
+        {"det": PEAK, "motor-pos": X_VALS},
+        START_HINTS,
+        DESCRIPTOR_HINTS,
     )
 
-    x_vals = [float(i) for i in range(1, 10)]
-    y_vals = [
-        1.0,
-        4.0,
-        20.0,
-        20.0,
-        20.0,
-        4.0,
-        1.0,
-        0.5,
-        0.2,
-    ]
-    for pt, (x, y) in enumerate(zip(x_vals, y_vals, strict=False), start=1):
-        callback(
-            DataEvent(
-                name="event",
-                doc={"seq_num": pt, "data": {"motor": x, "detector": y}, "time": pt},
-                task_id="task-1",
-            )
-        )
-    callback(
-        DataEvent(
-            name="stop",
-            doc={"exit_status": "success", "time": 10, "uid": "uid-1"},
-            task_id="task-1",
-        )
+    reloaded = BlueAPISession(config=config, instrument_session="cache-test")
+    assert reloaded.scans["88"].data == original.scans["88"].data
+    assert reloaded.scans["88"].meta == original.scans["88"].meta
+    assert json.dumps(asdict(reloaded.scans["88"].analysis["det"])) == json.dumps(
+        asdict(original.scans["88"].analysis["det"])
     )
 
-    assert any(
-        "Fit" in str(c)
-        and "centre=" in str(c)
-        and "COM=" in str(c)
-        and "zero_crossing=[4.0]" in str(c)
-        for c in mock_echo.call_args_list
-    )
-    assert session.data["auto_scan_1"]["centre"][0] == pytest.approx(4.0, rel=0.01)
-    assert session.data["auto_scan_1"]["com"][0] == pytest.approx(4.0, rel=0.01)
-    assert session.data["auto_scan_1"]["zero_crossing"] == [4.0]
-    assert session.data["auto_scan_1"]["max_slope_x"] == [2.0]
-    assert session.data["auto_scan_1"]["min_slope_x"] == [6.0]
-    assert len(session.data["auto_scan_1"]["gaussian"]) == len(x_vals)
-    assert len(session.data["auto_scan_1"]["d1"]) == len(x_vals)
-    assert len(session.data["auto_scan_1"]["d2"]) == len(x_vals)
-    assert session.last_fit.centre == pytest.approx(4.0, rel=0.01)
-    assert session.last_fit.com == pytest.approx(4.0, rel=0.01)
-    assert session.last_fit.max_slope_x == pytest.approx(2.0)
-    assert session.last_fit.min_slope_x == pytest.approx(6.0)
-    assert session.last_fit.zero_crossing == [4.0]
 
-    callback(
-        DataEvent(
-            name="start",
-            doc={"scan_id": "empty_scan", "uid": "uid-empty", "time": 11},
-            task_id="task-empty",
-        )
-    )
-    callback(
-        DataEvent(
-            name="stop",
-            doc={"exit_status": "aborted", "time": 12, "uid": "uid-empty"},
-            task_id="task-empty",
-        )
-    )
-    mock_echo.assert_any_call("Auto-fit failed: Scan has no data")
+GOOD_RECORD = json.dumps(
+    {
+        "scan_id": "1",
+        "data": {"m": [1.0]},
+        "analysis": {},
+        "meta": {"start": {"motors": ["m"]}, "descriptors": {}, "stop": {}},
+    }
+)
 
 
-def test_auto_analyse_disabled_skips_fit(
-    session: BlueAPISession, mock_client_class: MagicMock
+@pytest.mark.parametrize(
+    "bad_line",
+    [
+        pytest.param("invalid json {", id="invalid_json"),
+        pytest.param(
+            json.dumps({"scan_id": "2", "data": {}, "analysis": {}, "meta": {"x": 1}}),
+            id="invalid_schema",
+        ),
+    ],
+)
+def test_cache_skips_bad_lines(
+    mock_client_class: MagicMock,
+    mock_echo: MagicMock,
+    tmp_path: Path,
+    bad_line: str,
 ) -> None:
-    session.auto_analyse = False
-    callback = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
+    cache_dir = tmp_path / ".sm-bluesky" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "mixed_scans.jsonl").write_text(f"{GOOD_RECORD}\n{bad_line}\n")
 
-    callback(
-        DataEvent(
-            name="start",
-            doc={"scan_id": "auto_scan_off", "uid": "uid-2", "time": 0},
-            task_id="task-2",
-        )
-    )
-    callback(
-        DataEvent(
-            name="stop",
-            doc={"exit_status": "success", "time": 1, "uid": "uid-2"},
-            task_id="task-2",
-        )
-    )
+    reloaded = BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
+    assert list(reloaded.scans) == ["1"]
+    mock_echo.assert_any_call("Warning: Skipped 1 unreadable scan cache line(s).")
 
-    assert session.last_fit == LastFit()
-    assert "gaussian" not in session.data["auto_scan_off"]
+
+def test_cache_unreadable_file_is_reported(
+    mock_client_class: MagicMock, mock_echo: MagicMock, tmp_path: Path
+) -> None:
+    cache_dir = tmp_path / ".sm-bluesky" / "cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    (cache_dir / "mixed_scans.jsonl").write_text(f"{GOOD_RECORD}\n")
+
+    with patch("builtins.open", side_effect=OSError("denied")):
+        BlueAPISession(config=ApplicationConfig(), instrument_session="mixed")
+    mock_echo.assert_any_call("Warning: Could not read scan cache: denied")
+
+
+def test_fit_scan_uses_session_settings(session: BlueAPISession) -> None:
+    for scan_id in ("1", "2"):
+        session.scans[scan_id] = ScanRecord(
+            data={
+                "m": list(X_VALS),
+                "n": list(X_VALS),
+                "det": list(PEAK),
+                "fluo": list(SMALL_PEAK),
+            },
+            meta=ScanMeta(start={"motors": ["m"]}),
+        )
+    session.set_fit_axes(log_df=True)
+    session.fit_scan("1", x="n", y="fluo")
+    summary = session.scans["1"].analysis["fluo"]
+    assert (summary.x, summary.y, summary.log_df) == ("n", "fluo", True)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")], ids=["nan", "inf"])
+def test_cache_restores_non_finite_data_as_nan(
+    mock_client_class: MagicMock, mock_echo: MagicMock, value: float
+) -> None:
+    config = ApplicationConfig()
+    BlueAPISession(config=config, instrument_session="non-finite")
+    cb = mock_client_class.from_config.return_value.add_callback.call_args[0][0]
+    det = list(PEAK)
+    det[3] = value
+    _run_scan(cb, "1", {"det": det, "motor-pos": X_VALS}, START_HINTS)
+    reloaded = BlueAPISession(config=config, instrument_session="non-finite")
+    assert math.isnan(reloaded.scans["1"].data["det"][3])
