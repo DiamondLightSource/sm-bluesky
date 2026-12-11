@@ -20,7 +20,7 @@ dependencies = [
     #
     "bluesky",
     "dls-dodal==3.0.9",
-    "ophyd-async[sim]",
+    "ophyd-async[sim]==0.21.6",
     "scanspec",
     "numpy",
     "lmfit",
