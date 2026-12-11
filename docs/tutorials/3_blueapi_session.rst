@@ -188,6 +188,7 @@ The interactive plot window polls for new data in the background as a scan progr
     * **2D Grid:** Rebin 2D step or fast grid scans into a 2D heatmap (``X``, ``Y``, and colour ``Z``) with a colorbar, automatically falling back to a scatter plot for ungridded points.
     * **2D Contour:** Render filled triangulated contours of ``(X, Y, Z)`` data with a colorbar (falling back to a scatter plot when points are collinear or fewer than three).
 * **Log Scale:** Toggle logarithmic scaling on the Y axis (in **1D Line** mode) or on the colour normalisation (in **2D Grid** and **2D Contour** modes).
+* **Fit Curves:** In **1D Line** mode, overlay the ``Gaussian fit``, ``d/dx`` or ``d²/dx²`` (labelled ``d ln(y)/dx`` and ``d² ln(y)/dx²`` when fitted with ``log_df=True``) of each selected Y channel that was fitted. Turning one on switches X to the axis the fit used; fits are hidden if a different X is selected. Derivatives use a second Y axis on the right, and the legend lists the fitted parameters.
 
 Session Caching & Variable Persistence
 --------------------------------------
