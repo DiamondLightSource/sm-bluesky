@@ -150,11 +150,16 @@ async def test_soft_fly_energy_scan_success(
     assert_emitted(run_engine_documents, start=1, descriptor=1, event=ANY, stop=1)
     # Number of event depend how fast motor is moving, it has to be more than 1
     assert len(run_engine_documents["event"]) > 1
-    # check the starting point
+    # check the starting point.
+    # The mono is a real-time SimMotor, and prepare() moves it to the ramp-up
+    # position, start - velocity * acceleration_time / 2 = 700 - 200 * 0.1 / 2
+    # = 690, so it is at full speed when it reaches 700. Depending on scheduling,
+    # the first event can be read before the motor leaves 690 (seen on CI with
+    # Python 3.13), so allow for the ramp-up distance as the end check does.
     assert run_engine_documents["event"][0]["data"] == {
         "fake_detector-value": ANY,
         "mock_id_controller-energy": 750.0,
-        "mock_pgm-energy": 700.0,
+        "mock_pgm-energy": pytest.approx(700, abs=10),
     }
     # check end point
     assert run_engine_documents["event"][-1]["data"] == {
