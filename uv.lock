@@ -1737,7 +1737,7 @@ wheels = [
 
 [[package]]
 name = "dls-dodal"
-version = "3.0.9"
+version = "3.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -1761,9 +1761,9 @@ dependencies = [
     { name = "scanspec" },
     { name = "zocalo" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/31/cea73ab45d1381ace52afee2085010791a8a93235b2422b48eb6d058a7c1/dls_dodal-3.0.9.tar.gz", hash = "sha256:631968322da985344318c8dd64f3427a3a10375c455e47483a751521a2dfed68", size = 1921669, upload-time = "2026-11-19T17:25:12.651Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/af/4a/8b4f7e3f76af5180da18840cbe57b6ca69af0e242fc3dbc3ca445c7c820e/dls_dodal-3.1.1.tar.gz", hash = "sha256:10c5e6e48fa8c243f5f7a5a66f9590509aebc6ded9b87db68d9eb36b6f3e3ef6", size = 1957832, upload-time = "2026-12-11T14:45:39.472Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a5/66/58b01a940a1d7aba7980215dab0ed0c42078f5a4c0d44918b71650259ad4/dls_dodal-3.0.9-py3-none-any.whl", hash = "sha256:24ce415f6cce880b326be90d02b37d02372c96558a087b1d0472a53e1f3aaa11", size = 478671, upload-time = "2026-11-19T17:25:11.329Z" },
+    { url = "https://files.pythonhosted.org/packages/51/9d/dce843ff7899b116465d5646e019458db60bf30a0fd024e80f96cd5321fb/dls_dodal-3.1.1-py3-none-any.whl", hash = "sha256:a8fe2849af60920cf795c5be58ba64532d7ae78a103d0ce4e3de096027ca5f02", size = 483925, upload-time = "2026-12-11T14:45:37.937Z" },
 ]
 
 [[package]]
@@ -4825,7 +4825,7 @@ wheels = [
 
 [[package]]
 name = "ophyd-async"
-version = "0.21.5"
+version = "0.21.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bluesky" },
@@ -4840,9 +4840,9 @@ dependencies = [
     { name = "stamina" },
     { name = "velocity-profile" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ab/64/6ff50f5422d9d73c7c7ac4386f9c514ea54f35fadb11b062aaff619f119c/ophyd_async-0.21.5.tar.gz", hash = "sha256:e369c13550d82e134f2abd4b9784f89204de4f201da23ebb628892c27829fd04", size = 758690, upload-time = "2026-11-18T12:43:47.431Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6f/bd/1cb9528435af89dea9f5cd961d95d4a4bf2e0d5ce2b2bd06047c492f4f88/ophyd_async-0.21.6.tar.gz", hash = "sha256:5458948d60791694c2ca7496fb892250d9b406400f44728353d40158c83bfdc5", size = 768376, upload-time = "2026-11-30T15:42:37.081Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ab/87/def907e88c84c42cae2580a5411ac7e916a62f54797e2683c5f93fc29890/ophyd_async-0.21.5-py3-none-any.whl", hash = "sha256:7a0f0084a5df9c66ef57177ae6e7ee327e5b75ebbef87d431adc3a855f15662d", size = 272046, upload-time = "2026-11-18T12:43:46.001Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/fc/2823e7df86daad411e8a01521dd221a71894a6a935ff84c2a8b4f759bff9/ophyd_async-0.21.6-py3-none-any.whl", hash = "sha256:153be19ed73e429e0fa121660ff55e524a331f640dc3029699b4dc35eab890f2", size = 272765, upload-time = "2026-11-30T15:42:35.791Z" },
 ]
 
 [package.optional-dependencies]
@@ -6925,7 +6925,7 @@ requires-dist = [
     { name = "blueapi", marker = "extra == 'client'" },
     { name = "blueapi", marker = "extra == 'server'" },
     { name = "bluesky" },
-    { name = "dls-dodal", specifier = "==3.0.9" },
+    { name = "dls-dodal", specifier = "==3.1.1" },
     { name = "ipython", marker = "extra == 'client'" },
     { name = "jupyter", marker = "extra == 'testing'" },
     { name = "lmfit" },
