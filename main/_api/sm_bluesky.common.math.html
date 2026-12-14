@@ -7,7 +7,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>sm_bluesky.common.math &#8212; sm-bluesky 1.4.3.dev5+g97f6acc76 documentation</title>
+    <title>sm_bluesky.common.math &#8212; sm-bluesky 1.4.3.dev6+gc97e28892 documentation</title>
   
   
   
@@ -40,7 +40,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=18bd87630a240e9c25be" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=18bd87630a240e9c25be" />
 
-    <script src="../_static/documentation_options.js?v=281b74fd"></script>
+    <script src="../_static/documentation_options.js?v=ce96d083"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
@@ -544,28 +544,31 @@
 <tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.fit_gaussian" title="sm_bluesky.common.math.fit_gaussian"><code class="xref py py-obj docutils literal notranslate"><span class="pre">fit_gaussian</span></code></a></p></td>
 <td><p>Fit a 1D Gaussian to (x, y) data.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.cal_range_num" title="sm_bluesky.common.math.cal_range_num"><code class="xref py py-obj docutils literal notranslate"><span class="pre">cal_range_num</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.monotonic_segments" title="sm_bluesky.common.math.monotonic_segments"><code class="xref py py-obj docutils literal notranslate"><span class="pre">monotonic_segments</span></code></a></p></td>
+<td><p>Split the indices of <code class="docutils literal notranslate"><span class="pre">x</span></code> into multiple``x`` in single direction moves.</p></td>
+</tr>
+<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.cal_range_num" title="sm_bluesky.common.math.cal_range_num"><code class="xref py py-obj docutils literal notranslate"><span class="pre">cal_range_num</span></code></a></p></td>
 <td><p>Calculate the start, end and the number of steps for a scan.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.edges_from_centres" title="sm_bluesky.common.math.edges_from_centres"><code class="xref py py-obj docutils literal notranslate"><span class="pre">edges_from_centres</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.edges_from_centres" title="sm_bluesky.common.math.edges_from_centres"><code class="xref py py-obj docutils literal notranslate"><span class="pre">edges_from_centres</span></code></a></p></td>
 <td><p>Cell edges halfway between nearest point centres.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.step_size_to_step_num" title="sm_bluesky.common.math.step_size_to_step_num"><code class="xref py py-obj docutils literal notranslate"><span class="pre">step_size_to_step_num</span></code></a></p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.step_size_to_step_num" title="sm_bluesky.common.math.step_size_to_step_num"><code class="xref py py-obj docutils literal notranslate"><span class="pre">step_size_to_step_num</span></code></a></p></td>
 <td><p>Quick conversion to step from step size.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.to_float" title="sm_bluesky.common.math.to_float"><code class="xref py py-obj docutils literal notranslate"><span class="pre">to_float</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.to_float" title="sm_bluesky.common.math.to_float"><code class="xref py py-obj docutils literal notranslate"><span class="pre">to_float</span></code></a></p></td>
 <td><p>Convert to a finite float, or None if that is not possible.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.binned_axis" title="sm_bluesky.common.math.binned_axis"><code class="xref py py-obj docutils literal notranslate"><span class="pre">binned_axis</span></code></a></p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.binned_axis" title="sm_bluesky.common.math.binned_axis"><code class="xref py py-obj docutils literal notranslate"><span class="pre">binned_axis</span></code></a></p></td>
 <td><p>Evenly spaced cells, for an axis that moves continuously (fast scans).</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.extract_xyz" title="sm_bluesky.common.math.extract_xyz"><code class="xref py py-obj docutils literal notranslate"><span class="pre">extract_xyz</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.extract_xyz" title="sm_bluesky.common.math.extract_xyz"><code class="xref py py-obj docutils literal notranslate"><span class="pre">extract_xyz</span></code></a></p></td>
 <td><p>Pull (x, y, z) out of a dictionary of data.</p></td>
 </tr>
-<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.grid_heatmap" title="sm_bluesky.common.math.grid_heatmap"><code class="xref py py-obj docutils literal notranslate"><span class="pre">grid_heatmap</span></code></a></p></td>
+<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.grid_heatmap" title="sm_bluesky.common.math.grid_heatmap"><code class="xref py py-obj docutils literal notranslate"><span class="pre">grid_heatmap</span></code></a></p></td>
 <td><p>Bin scattered (x, y, z) points into a NxM matrix for pcolormesh to draw.</p></td>
 </tr>
-<tr class="row-even"><td><p><a class="reference internal" href="#sm_bluesky.common.math.unique_axis" title="sm_bluesky.common.math.unique_axis"><code class="xref py py-obj docutils literal notranslate"><span class="pre">unique_axis</span></code></a></p></td>
+<tr class="row-odd"><td><p><a class="reference internal" href="#sm_bluesky.common.math.unique_axis" title="sm_bluesky.common.math.unique_axis"><code class="xref py py-obj docutils literal notranslate"><span class="pre">unique_axis</span></code></a></p></td>
 <td><p>One cell per distinct position.</p></td>
 </tr>
 </tbody>
@@ -603,6 +606,8 @@ or flat data.</p>
 <dt class="sig sig-object py" id="sm_bluesky.common.math.calculate_derivatives">
 <span class="sig-prename descclassname"><span class="pre">sm_bluesky.common.math.</span></span><span class="sig-name descname"><span class="pre">calculate_derivatives</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence" title="(in Python v3.15)"><span class="pre">Sequence</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">ndarray</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence" title="(in Python v3.15)"><span class="pre">Sequence</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">ndarray</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">log</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><span class="pre">bool</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference internal" href="#sm_bluesky.common.math.DerivativeResult" title="sm_bluesky.common.math.analysis.DerivativeResult"><span class="pre">DerivativeResult</span></a></span></span><a class="reference internal" href="../_modules/sm_bluesky/common/math/analysis.html#calculate_derivatives"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#sm_bluesky.common.math.calculate_derivatives" title="Link to this definition">#</a></dt>
 <dd><p>Calculate 1st and 2nd derivatives of (x, y).</p>
+<p>Multi-direction <code class="docutils literal notranslate"><span class="pre">x``is</span> <span class="pre">split</span> <span class="pre">into</span> <span class="pre">mono-1d</span> <span class="pre">sweeps</span> <span class="pre">where</span> <span class="pre">sweep</span> <span class="pre">with</span> <span class="pre">fewer</span> <span class="pre">than</span>
+<span class="pre">3</span> <span class="pre">points</span> <span class="pre">and</span> <span class="pre">points</span> <span class="pre">with</span> <span class="pre">repeated</span> <span class="pre">``x</span></code> are NaN.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -640,6 +645,29 @@ If None, initial guesses are estimated automatically.</p></li>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>ModelResult</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="sm_bluesky.common.math.monotonic_segments">
+<span class="sig-prename descclassname"><span class="pre">sm_bluesky.common.math.</span></span><span class="sig-name descname"><span class="pre">monotonic_segments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Sequence" title="(in Python v3.15)"><span class="pre">Sequence</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">ndarray</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tolerance</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">0.5</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><span class="pre">list</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#slice" title="(in Python v3.15)"><span class="pre">slice</span></a><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/sm_bluesky/common/math/analysis.html#monotonic_segments"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#sm_bluesky.common.math.monotonic_segments" title="Link to this definition">#</a></dt>
+<dd><p>Split the indices of <code class="docutils literal notranslate"><span class="pre">x</span></code> into multiple``x`` in single direction moves.</p>
+<p>Direction is considered reversed once <code class="docutils literal notranslate"><span class="pre">x</span></code> moves back from its furthest
+point by more than <code class="docutils literal notranslate"><span class="pre">tolerance</span></code> times the median non-zero step.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>x</strong> (<em>Sequence</em><em>[</em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>] </em><em>| </em><em>np.ndarray</em>) – Independent variable array, e.g. the positions of a loop scan.</p></li>
+<li><p><strong>tolerance</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><em>optional</em>) – Reversal threshold as a fraction of the median non-zero step
+(default 0.5).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Consecutive, non-overlapping slices covering <code class="docutils literal notranslate"><span class="pre">x</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)">list</a>[<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#slice" title="(in Python v3.15)">slice</a>]</p>
 </dd>
 </dl>
 </dd></dl>
@@ -760,6 +788,7 @@ If None, initial guesses are estimated automatically.</p></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.calculate_com"><code class="docutils literal notranslate"><span class="pre">calculate_com()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.calculate_derivatives"><code class="docutils literal notranslate"><span class="pre">calculate_derivatives()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.fit_gaussian"><code class="docutils literal notranslate"><span class="pre">fit_gaussian()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.monotonic_segments"><code class="docutils literal notranslate"><span class="pre">monotonic_segments()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.cal_range_num"><code class="docutils literal notranslate"><span class="pre">cal_range_num()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.edges_from_centres"><code class="docutils literal notranslate"><span class="pre">edges_from_centres()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sm_bluesky.common.math.step_size_to_step_num"><code class="docutils literal notranslate"><span class="pre">step_size_to_step_num()</span></code></a></li>

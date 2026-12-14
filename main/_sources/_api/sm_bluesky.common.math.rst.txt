@@ -12,6 +12,7 @@
         
         
         
+        
 
 .. automodule:: sm_bluesky.common.math
     :members:
@@ -31,6 +32,7 @@
         calculate_com
         calculate_derivatives
         fit_gaussian
+        monotonic_segments
         cal_range_num
         edges_from_centres
         step_size_to_step_num
