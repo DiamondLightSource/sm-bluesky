@@ -7,28 +7,26 @@ import pytest
 from sm_bluesky.common.clients.scan_models import FitSummary, ScanMeta, ScanRecord
 
 
+def _dims(*dims: list[str] | tuple[list[str], str], **extra: Any) -> dict[str, Any]:
+    entries = [[d[0], d[1]] if isinstance(d, tuple) else [d, "primary"] for d in dims]
+    return {"hints": {"dimensions": entries}, **extra}
+
+
+def _hints(
+    mapping: dict[str, list[str]] | None = None, **device_fields: list[str]
+) -> dict[str, Any]:
+    merged = {**(mapping or {}), **device_fields}
+    return {"hints": {dev: {"fields": fields} for dev, fields in merged.items()}}
+
+
 @pytest.mark.parametrize(
     "start, expected",
     [
+        pytest.param(_dims(["m1"]), [["m1"]], id="1d_scan"),
+        pytest.param(_dims(["m1", "m2"]), [["m1", "m2"]], id="1d_multi_motor_scan"),
+        pytest.param(_dims(["m1"], ["m2"]), [["m1"], ["m2"]], id="2d_grid_scan"),
         pytest.param(
-            {"hints": {"dimensions": [[["m1"], "primary"]]}},
-            [["m1"]],
-            id="1d_scan",
-        ),
-        pytest.param(
-            {"hints": {"dimensions": [[["m1", "m2"], "primary"]]}},
-            [["m1", "m2"]],
-            id="1d_multi_motor_scan",
-        ),
-        pytest.param(
-            {"hints": {"dimensions": [[["m1"], "primary"], [["m2"], "primary"]]}},
-            [["m1"], ["m2"]],
-            id="2d_grid_scan",
-        ),
-        pytest.param(
-            {"hints": {"dimensions": [[["t"], "baseline"], [["m1"], "primary"]]}},
-            [["m1"]],
-            id="baseline_ignored",
+            _dims((["t"], "baseline"), ["m1"]), [["m1"]], id="baseline_ignored"
         ),
         pytest.param({}, [], id="empty"),
     ],
@@ -43,19 +41,13 @@ def test_scan_meta_primary_dimensions(
     "doc, primary, expected",
     [
         pytest.param(
-            {"hints": {"dimensions": [[["m1"], "primary"]]}, "motors": ["dev"]},
-            {},
-            ["m1"],
-            id="dimensions_over_motors",
+            _dims(["m1"], motors=["dev"]), {}, ["m1"], id="dimensions_over_motors"
         ),
         pytest.param(
-            {"hints": {"dimensions": [[["m1", "m2"], "primary"]]}},
-            {},
-            ["m1", "m2"],
-            id="multi_motor_dimensions",
+            _dims(["m1", "m2"]), {}, ["m1", "m2"], id="multi_motor_dimensions"
         ),
         pytest.param(
-            {"hints": {"dimensions": [[["t"], "baseline"]]}, "motors": ["m1"]},
+            _dims((["t"], "baseline"), motors=["m1"]),
             {},
             ["m1"],
             id="baseline_dimensions_ignored",
@@ -63,7 +55,7 @@ def test_scan_meta_primary_dimensions(
         pytest.param(
             {"motors": ["stage"]},
             {
-                "hints": {"stage": {"fields": ["stage-user_readback"]}},
+                **_hints(stage=["stage-user_readback"]),
                 "object_keys": {
                     "stage": ["stage-user_setpoint", "stage-user_readback"]
                 },
@@ -106,7 +98,7 @@ def test_scan_meta_scan_axes(doc: dict, primary: dict, expected: list[str]) -> N
 def test_scan_meta_is_scan_axis_without_object_keys(field: str, expected: bool) -> None:
     meta = ScanMeta(
         start={"motors": ["dcm"], "detectors": ["det", "dcm-diode"]},
-        descriptors={"primary": {"hints": {"dcm": {"fields": ["energy"]}}}},
+        descriptors={"primary": _hints(dcm=["energy"])},
     )
     assert meta.is_scan_axis(field) is expected
 
@@ -122,11 +114,11 @@ def test_scan_meta_is_scan_axis_without_object_keys(field: str, expected: bool) 
 )
 def test_scan_meta_is_scan_axis_with_object_keys(field: str, expected: bool) -> None:
     meta = ScanMeta(
-        start={
-            "hints": {"dimensions": [[["stage-user_readback"], "primary"]]},
-            "motors": ["stage"],
-            "detectors": ["stage-diode", "diode"],
-        },
+        start=_dims(
+            ["stage-user_readback"],
+            motors=["stage"],
+            detectors=["stage-diode", "diode"],
+        ),
         descriptors={
             "primary": {
                 "object_keys": {
@@ -151,7 +143,7 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
     field: str, expected: bool
 ) -> None:
     meta = ScanMeta(
-        start={"hints": {"dimensions": [[["m1-rbv"], "primary"]]}},
+        start=_dims(["m1-rbv"]),
         descriptors={
             "primary": {
                 "object_keys": {
@@ -169,19 +161,19 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
     [
         pytest.param(
             {},
-            {"hints": {"a": {"fields": ["Itot", "det"]}, "b": {"fields": ["b1"]}}},
+            _hints(a=["Itot", "det"], b=["b1"]),
             ["det", "Itot", "b1"],
             id="primary_hints_sorted_case_insensitively",
         ),
         pytest.param(
             {"motors": ["dcm"]},
-            {"hints": {"group": {"fields": ["dcm-energy", "det"]}}},
+            _hints(group=["dcm-energy", "det"]),
             ["det"],
             id="motor_prefixed_field_excluded",
         ),
         pytest.param(
             {"motors": ["dcm"]},
-            {"hints": {"dcm": {"fields": ["energy"]}, "det": {"fields": ["i0"]}}},
+            _hints(dcm=["energy"], det=["i0"]),
             ["i0"],
             id="motor_descriptor_hint_excluded",
         ),
@@ -197,7 +189,7 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
         pytest.param(
             {"motors": ["m1"], "detectors": ["diode", "ring_current"]},
             {
-                "hints": {"diode": {"fields": ["diode-val"]}},
+                **_hints(diode=["diode-val"]),
                 "object_keys": {
                     "diode": ["diode-val"],
                     "ring_current": ["ring_current-val"],
@@ -210,10 +202,9 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
         pytest.param(
             {"motors": ["stage"], "detectors": ["stage-diode", "diode"]},
             {
-                "hints": {
-                    "stage-diode": {"fields": ["stage-diode-value"]},
-                    "diode": {"fields": ["diode-value"]},
-                },
+                **_hints(
+                    {"stage-diode": ["stage-diode-value"], "diode": ["diode-value"]}
+                ),
                 "object_keys": {
                     "stage": ["stage-rbv"],
                     "stage-diode": ["stage-diode-value"],
@@ -231,7 +222,7 @@ def test_scan_meta_is_scan_axis_infers_motor_device_from_dimensions(
         ),
         pytest.param(
             {"detectors": ["det1", "det1"]},
-            {"hints": {"det1": {"fields": ["val"]}}},
+            _hints(det1=["val"]),
             ["val"],
             id="duplicate_fields_deduplicated",
         ),
@@ -269,7 +260,7 @@ def test_scan_record_json_round_trip() -> None:
         analysis={"det": summary},
         meta=ScanMeta(
             start={"scan_id": "1", "motors": ["m1"]},
-            descriptors={"primary": {"hints": {"d": {"fields": ["det"]}}}},
+            descriptors={"primary": _hints(d=["det"])},
             stop={"exit_status": "success"},
         ),
     )
