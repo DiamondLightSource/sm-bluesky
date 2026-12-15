@@ -35,10 +35,13 @@ class FitCurve(StrEnum):
     D2 = "d²/dx²"
 
 
+# Some default constant
 DEFAULT_CMAP = "viridis"
 NO_FIELDS = "(no data)"
 MAX_YLABEL_CHANNELS = 2
 MAX_FIT_METRICS = 3
+
+# Widget boxes in figure fractions: (left, bottom, width, height)
 AX_1D = (0.09, 0.10, 0.63, 0.83)
 AX_1D_TWIN = (0.09, 0.10, 0.58, 0.83)
 AX_2D = (0.09, 0.10, 0.56, 0.83)
