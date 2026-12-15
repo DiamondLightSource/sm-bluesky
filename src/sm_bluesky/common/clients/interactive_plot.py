@@ -15,6 +15,8 @@ from sm_bluesky.common.math.rebinning import (
     grid_heatmap,
 )
 
+from .scan_models import ScanRecord
+
 
 class PlotMode(StrEnum):
     """Supported plotting modes for the interactive plot window."""
@@ -45,23 +47,23 @@ class InteractivePlotWindow:
 
     Parameters
     ----------
-    data_source : dict[str, dict[str, list[Any]]]
-        Mapping of scan IDs to dictionaries of field names and their data lists.
+    scans_source : dict[str, ScanRecord]
+        Mapping of scan IDs to ``ScanRecord`` objects holding measured data.
     initial_scan_id : Any | None, optional
         Scan ID to select initially. If not found or None, defaults to the most
-        recent scan in ``data_source``.
+        recent scan in ``scans_source``.
     cmap : str, optional
         Matplotlib colormap name used for 2D plots. Defaults to ``"viridis"``.
     """
 
     def __init__(
         self,
-        data_source: dict[str, dict[str, list[Any]]],
+        scans_source: dict[str, ScanRecord],
         initial_scan_id: Any | None = None,
         cmap: str = DEFAULT_CMAP,
     ):
-        self.data_source = data_source
-        self.scans = list(self.data_source.keys())
+        self.scans_source = scans_source
+        self.scans = list(self.scans_source.keys())
         self.active_scans: set[Any] = set()
 
         if initial_scan_id in self.scans:
@@ -128,7 +130,7 @@ class InteractivePlotWindow:
         if not text or text.startswith("Not found:"):
             return
         s_id = text
-        if s_id in self.data_source:
+        if s_id in self.scans_source:
             self.active_scans.add(s_id)
             self.widgets["text_box"].set_val("")
             self.build_ui()
@@ -150,7 +152,7 @@ class InteractivePlotWindow:
         """Return a sorted list of all data fields across active scans."""
         fields = set()
         for s_id in self.active_scans:
-            fields.update(self.data_source[s_id].keys())
+            fields.update(self.scans_source[s_id].data.keys())
         fields -= SCALAR_META_FIELDS
         device_fields = sorted(fields - set(DERIVED_Y_FIELDS))
         derived_fields = [f for f in DERIVED_Y_FIELDS if f in fields]
@@ -184,7 +186,7 @@ class InteractivePlotWindow:
         if s_id is None:
             return []
         excluded = SCALAR_META_FIELDS | set(DERIVED_Y_FIELDS)
-        return [k for k in self.data_source[s_id].keys() if k not in excluded]
+        return [k for k in self.scans_source[s_id].data.keys() if k not in excluded]
 
     def _clear_widgets(self, *names: str) -> None:
         """Remove and disconnect the specified Matplotlib widgets."""
@@ -417,13 +419,13 @@ class InteractivePlotWindow:
 
         if x_choice != "Point number":
             for s_id in self.active_scans:
-                if x_choice not in self.data_source[s_id]:
+                if x_choice not in self.scans_source[s_id].data:
                     x_choice = "Point number"
                     break
 
         plotted_any = False
         for s_id in self.active_scans:
-            s_data = self.data_source[s_id]
+            s_data = self.scans_source[s_id].data
 
             if x_choice == "Point number" or x_choice not in s_data:
                 first_key = next(iter(s_data.keys())) if s_data else None
@@ -451,7 +453,7 @@ class InteractivePlotWindow:
             self.ax.legend(loc="best")
         if self.log_scale:
             has_pos = any(
-                any(v > 0 for v in self.data_source[s_id].get(y_field, []))
+                any(v > 0 for v in self.scans_source[s_id].data.get(y_field, []))
                 for s_id in self.active_scans
                 for y_field, is_active in self.active_y_states.items()
                 if is_active
@@ -494,7 +496,7 @@ class InteractivePlotWindow:
             return
 
         xs, ys, zs = extract_xyz(
-            self.data_source[s_id], self.x_field, self.y_field, self.z_field
+            self.scans_source[s_id].data, self.x_field, self.y_field, self.z_field
         )
 
         self.ax.set_xlabel(self.x_field or "")
@@ -565,7 +567,7 @@ class InteractivePlotWindow:
         if not plt.fignum_exists(self.fig.number):
             return
 
-        new_scans = list(self.data_source.keys())
+        new_scans = list(self.scans_source.keys())
         added = False
 
         if len(new_scans) > len(self.scans):
@@ -583,7 +585,7 @@ class InteractivePlotWindow:
 
         needs_redraw = added or fields_changed
         for s_id in self.active_scans:
-            s_data = self.data_source[s_id]
+            s_data = self.scans_source[s_id].data
             first_key = next(iter(s_data.keys())) if s_data else None
             n_pts = len(s_data[first_key]) if first_key else 0
             if self.last_seen_points.get(s_id, 0) != n_pts:
