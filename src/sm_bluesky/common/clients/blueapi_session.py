@@ -24,9 +24,13 @@ __all__ = ["BlueAPISession", "FitResult", "LastFit"]
 
 class BlueAPISession:
     def __init__(
-        self, config: ApplicationConfig, instrument_session: str | None = None
+        self,
+        config: ApplicationConfig,
+        instrument_session: str | None = None,
+        cache_dir: str | Path = "~/.sm-bluesky",
     ):
         self.config: ApplicationConfig = config
+        self.cache_dir: Path = Path(os.path.expanduser(str(cache_dir)))
         self.scans: dict[str, ScanRecord] = {}
         self.current_scan_id: Any | None = None
         self._active_plot_windows: list[InteractivePlotWindow] = []
@@ -52,16 +56,16 @@ class BlueAPISession:
                 fg="red",
             )
 
-    def _get_cache_path(self) -> str | None:
+    def _get_cache_path(self) -> Path | None:
         if not getattr(self.bc, "instrument_session", None):
             return None
-        cache_dir = os.path.expanduser("~/.sm-bluesky/cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        return os.path.join(cache_dir, f"{self.bc.instrument_session}_scans.jsonl")
+        scan_cache_dir = self.cache_dir / "cache"
+        scan_cache_dir.mkdir(parents=True, exist_ok=True)
+        return scan_cache_dir / f"{self.bc.instrument_session}_scans.jsonl"
 
     def _load_scan_cache(self) -> None:
         cache_file = self._get_cache_path()
-        if not cache_file or not os.path.exists(cache_file):
+        if not cache_file or not cache_file.exists():
             return
 
         n_skipped = 0

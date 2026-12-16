@@ -98,6 +98,7 @@ sm-bluesky client [FLAGS]
 | -c, --config | Path | None | Path to BlueAPI YAML config file. |
 | -s, --session | str | None | Pre-assign the active instrument session (e.g. cm44186-1). |
 | -d, --dummy | bool | False | Automatically set the active instrument session to 'dummy'. |
+| -p, --cache-dir | Path | ~/.sm-bluesky | Directory for the session and scan cache. |
 
 *(Note: You must provide either `-b` or `-c`)*
 
@@ -107,4 +108,7 @@ sm-bluesky client -c src/yaml_config/blueapi_config.yaml -s cm44186-1
 
 # Connect using a known beamline alias
 sm-bluesky client -b p99
+
+# Store the session and scan cache in a custom directory
+sm-bluesky client -b p99 -p /path/to/cache
 ```

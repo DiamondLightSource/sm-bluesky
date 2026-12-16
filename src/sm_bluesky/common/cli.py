@@ -13,6 +13,8 @@ from sm_bluesky import __version__
 if TYPE_CHECKING:
     from blueapi.config import ApplicationConfig
 
+DEFAULT_CACHE_DIR = "~/.sm-bluesky"
+
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
 @click.version_option(__version__, "-v", "--version", prog_name="sm-bluesky")
@@ -218,6 +220,7 @@ def send(payload: str, host: str = "127.0.0.1", port: int = 7891, timeout: float
         "Example usages:\n"
         "  sm-bluesky client -b p99 -s cm44186-1\n"
         "  sm-bluesky client -c /path/config.yaml -s cm44186-1\n"
+        "  sm-bluesky client -b p99 --cache-dir /path/to/cache\n"
     ),
 )
 @click.option(
@@ -243,8 +246,20 @@ def send(payload: str, host: str = "127.0.0.1", port: int = 7891, timeout: float
     is_flag=True,
     help="Automatically set the active instrument session to 'dummy'.",
 )
+@click.option(
+    "-p",
+    "--cache-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=DEFAULT_CACHE_DIR,
+    show_default=True,
+    help="Directory for the session and scan cache.",
+)
 def blueapi_client(
-    beamline: str | None, config: Path | None, session: str | None, dummy: bool
+    beamline: str | None,
+    config: Path | None,
+    session: str | None,
+    dummy: bool,
+    cache_dir: Path,
 ) -> None:
     """Launch an interactive IPython BlueAPI client session."""
     if not beamline and not config:
@@ -262,9 +277,15 @@ def blueapi_client(
         beamline=beamline,
     )
 
-    cache_dir = os.path.expanduser("~/.sm-bluesky/")
-    os.makedirs(cache_dir, exist_ok=True)
-    session_config_path = os.path.join(cache_dir, "session_config.json")
+    cache_dir = Path(os.path.expanduser(str(cache_dir)))
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise click.BadParameter(
+            f"Could not create cache directory {cache_dir}: {e}",
+            param_hint="--cache-dir",
+        ) from e
+    session_config_path = cache_dir / "session_config.json"
 
     if dummy:
         session = "dummy"
@@ -276,7 +297,7 @@ def blueapi_client(
         except Exception as e:
             click.echo(f"Warning: Could not save session cache: {e}")
     else:
-        if os.path.exists(session_config_path):
+        if session_config_path.exists():
             try:
                 with open(session_config_path) as f:
                     config_data = json.load(f)
@@ -289,6 +310,7 @@ def blueapi_client(
     bs_session = BlueAPISession(
         config=app_config,
         instrument_session=session,
+        cache_dir=cache_dir,
     )
     bs_session.start_shell()
 

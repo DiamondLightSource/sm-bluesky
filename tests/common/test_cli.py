@@ -303,7 +303,10 @@ def test_cli_client_missing_args(cli_runner: CliRunner) -> None:
 @patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
 @patch("sm_bluesky.common.cli.load_config")
 def test_cli_client_with_beamline(
-    mock_load_config: MagicMock, mock_blueapi_session: MagicMock, cli_runner: CliRunner
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
 ) -> None:
     mock_instance = mock_blueapi_session.return_value
     mock_config = mock_load_config.return_value
@@ -313,7 +316,9 @@ def test_cli_client_with_beamline(
     assert result.exit_code == 0
     mock_load_config.assert_called_once_with(config_path=None, beamline="i10")
     mock_blueapi_session.assert_called_once_with(
-        config=mock_config, instrument_session="my-session"
+        config=mock_config,
+        instrument_session="my-session",
+        cache_dir=tmp_path / ".sm-bluesky",
     )
     mock_instance.start_shell.assert_called_once()
 
@@ -321,7 +326,10 @@ def test_cli_client_with_beamline(
 @patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
 @patch("sm_bluesky.common.cli.load_config")
 def test_cli_client_with_config(
-    mock_load_config: MagicMock, mock_blueapi_session: MagicMock, cli_runner: CliRunner
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
 ) -> None:
     mock_instance = mock_blueapi_session.return_value
     mock_config = mock_load_config.return_value
@@ -335,7 +343,9 @@ def test_cli_client_with_config(
     assert mock_load_config.call_args[1]["beamline"] is None
 
     mock_blueapi_session.assert_called_once_with(
-        config=mock_config, instrument_session=None
+        config=mock_config,
+        instrument_session=None,
+        cache_dir=tmp_path / ".sm-bluesky",
     )
     mock_instance.start_shell.assert_called_once()
 
@@ -407,7 +417,10 @@ def test_cli_group_callback():
 @patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
 @patch("sm_bluesky.common.cli.load_config")
 def test_cli_client_with_dummy_flag(
-    mock_load_config: MagicMock, mock_blueapi_session: MagicMock, cli_runner: CliRunner
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
 ) -> None:
     mock_instance = mock_blueapi_session.return_value
     mock_config = mock_load_config.return_value
@@ -417,7 +430,9 @@ def test_cli_client_with_dummy_flag(
     assert result.exit_code == 0
     mock_load_config.assert_called_once_with(config_path=None, beamline="i10")
     mock_blueapi_session.assert_called_once_with(
-        config=mock_config, instrument_session="dummy"
+        config=mock_config,
+        instrument_session="dummy",
+        cache_dir=tmp_path / ".sm-bluesky",
     )
     mock_instance.start_shell.assert_called_once()
 
@@ -444,7 +459,9 @@ def test_cli_client_saves_and_loads_session_cache(
     assert "Restoring last used session: saved-session-123" in result.output
 
     mock_blueapi_session.assert_called_once_with(
-        config=mock_load_config.return_value, instrument_session="saved-session-123"
+        config=mock_load_config.return_value,
+        instrument_session="saved-session-123",
+        cache_dir=tmp_path / ".sm-bluesky",
     )
 
 
@@ -466,7 +483,9 @@ def test_cli_client_handles_corrupt_cache(
     assert "Warning: Could not read session cache" in result.output
 
     mock_blueapi_session.assert_called_once_with(
-        config=mock_load_config.return_value, instrument_session=None
+        config=mock_load_config.return_value,
+        instrument_session=None,
+        cache_dir=tmp_path / ".sm-bluesky",
     )
 
 
@@ -485,3 +504,103 @@ def test_cli_client_cannot_save_cache(
     assert (
         "Warning: Could not save session cache: Mock permission error" in result.output
     )
+
+
+@pytest.mark.parametrize(
+    "cache_dir_arg, expected_subpath",
+    [
+        ("~/custom-cache", "custom-cache"),
+        ("{tmp_path}/abs-cache", "abs-cache"),
+        ("{tmp_path}/nested/deep/cache", "nested/deep/cache"),
+    ],
+)
+@patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
+@patch("sm_bluesky.common.cli.load_config")
+def test_cli_client_custom_cache_dir(
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    cache_dir_arg: str,
+    expected_subpath: str,
+) -> None:
+    expected_dir = tmp_path / expected_subpath
+    result = cli_runner.invoke(
+        cli,
+        [
+            "client",
+            "-b",
+            "i10",
+            "-s",
+            "custom-session",
+            "-p",
+            cache_dir_arg.format(tmp_path=tmp_path),
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert json.loads((expected_dir / "session_config.json").read_text()) == {
+        "last_session": "custom-session"
+    }
+    assert not (tmp_path / ".sm-bluesky").exists()
+    mock_blueapi_session.assert_called_once_with(
+        config=mock_load_config.return_value,
+        instrument_session="custom-session",
+        cache_dir=expected_dir,
+    )
+
+
+@patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
+@patch("sm_bluesky.common.cli.load_config")
+def test_cli_client_restores_session_from_custom_cache_dir(
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+) -> None:
+    cache_dir = tmp_path / "custom-cache"
+    cache_dir.mkdir()
+    (cache_dir / "session_config.json").write_text(
+        json.dumps({"last_session": "cached-session"})
+    )
+
+    result = cli_runner.invoke(
+        cli, ["client", "-b", "i10", "--cache-dir", str(cache_dir)]
+    )
+
+    assert result.exit_code == 0
+    assert "Restoring last used session: cached-session" in result.output
+    mock_blueapi_session.assert_called_once_with(
+        config=mock_load_config.return_value,
+        instrument_session="cached-session",
+        cache_dir=cache_dir,
+    )
+
+
+@pytest.mark.parametrize(
+    "cache_dir_subpath, expected_output",
+    [
+        ("a_file.txt", "is a file"),
+        ("a_file.txt/sub", "Could not create cache directory"),
+    ],
+)
+@patch("sm_bluesky.common.clients.blueapi_session.BlueAPISession")
+@patch("sm_bluesky.common.cli.load_config")
+def test_cli_client_invalid_cache_dir(
+    mock_load_config: MagicMock,
+    mock_blueapi_session: MagicMock,
+    cli_runner: CliRunner,
+    tmp_path: Path,
+    cache_dir_subpath: str,
+    expected_output: str,
+) -> None:
+    (tmp_path / "a_file.txt").write_text("not a directory")
+
+    result = cli_runner.invoke(
+        cli,
+        ["client", "-b", "i10", "--cache-dir", str(tmp_path / cache_dir_subpath)],
+    )
+
+    assert result.exit_code == 2
+    assert expected_output in result.output
+    mock_blueapi_session.assert_not_called()
