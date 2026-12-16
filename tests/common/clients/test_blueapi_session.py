@@ -260,6 +260,36 @@ def test_blueapi_session_scan_caching(
     assert session2.scans["888"].data["motor"] == [10]
 
 
+@pytest.mark.parametrize(
+    "cache_dir_arg, expected_subpath",
+    [
+        (None, ".sm-bluesky"),
+        ("~/custom-cache", "custom-cache"),
+        ("{tmp_path}/abs-cache", "abs-cache"),
+    ],
+)
+def test_blueapi_session_cache_dir(
+    mock_client_class: MagicMock,
+    tmp_path: Path,
+    cache_dir_arg: str | None,
+    expected_subpath: str,
+) -> None:
+    kwargs = (
+        {}
+        if cache_dir_arg is None
+        else {"cache_dir": cache_dir_arg.format(tmp_path=tmp_path)}
+    )
+    session = BlueAPISession(
+        config=ApplicationConfig(), instrument_session="dir-session", **kwargs
+    )
+
+    expected_dir = tmp_path / expected_subpath
+    assert session.cache_dir == expected_dir
+    assert session._get_cache_path() == (
+        expected_dir / "cache" / "dir-session_scans.jsonl"
+    )
+
+
 def test_blueapi_session_no_instrument_session_cache_bypassed(
     session: BlueAPISession,
 ) -> None:

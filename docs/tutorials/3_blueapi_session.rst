@@ -200,6 +200,7 @@ Automatic Caching
 
 - **Session ID:** When you launch the client with the ``-s`` flag (e.g., ``sm-bluesky client -b i10 -s my_session``), your session ID is remembered. The next time you launch the client without the ``-s`` flag, it will automatically reconnect to ``my_session``.
 - **Scan Data:** Every time a hardware scan completes, the collected record (data, analysis, and metadata) is automatically saved to a local cache (``~/.sm-bluesky/cache/``). When you restart your client and reconnect to the same session, your previous ``scans`` are automatically loaded back into memory, allowing you to instantly run ``plot()`` on older scans. Fits you run manually with ``fit_scan()`` are not cached; re-run them after a restart if needed.
+- **Cache Location:** By default the cache lives in ``~/.sm-bluesky/`` (session ID in ``session_config.json``, scans under ``cache/``). Override it with ``--cache-dir``, e.g. ``sm-bluesky client -b i10 --cache-dir /path/to/cache``. The directory is created if it does not exist.
 
 User Variables
 ^^^^^^^^^^^^^^

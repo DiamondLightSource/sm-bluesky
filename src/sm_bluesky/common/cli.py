@@ -247,7 +247,7 @@ def send(payload: str, host: str = "127.0.0.1", port: int = 7891, timeout: float
     help="Automatically set the active instrument session to 'dummy'.",
 )
 @click.option(
-    "-cd",
+    "-p",
     "--cache-dir",
     type=click.Path(file_okay=False, path_type=Path),
     default=DEFAULT_CACHE_DIR,
