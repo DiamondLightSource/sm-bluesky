@@ -185,7 +185,7 @@ You can visualise this data in near real-time using the built-in interactive plo
 The interactive plot window polls for new data in the background as a scan progresses and provides controls in the side panel for:
 
 * **Scan Selection:** Toggle recent scans or add a specific scan by ID.
-* **Channel Selection:** Choose the X axis and toggle multiple Y channels (in **1D Line** mode), or choose X, Y, and colour Z channels (in **2D** modes).
+* **Channel Selection:** Choose the X axis and toggle multiple Y channels (in **1D Line** mode), or choose X, Y, and colour Z channels (in **2D** modes). In 2D modes X defaults to the fast scanned axis, Y to the next slower one and Z to a fitted or detector channel; a channel you pick stays selected across new scans while it exists.
 * **Plot Mode:**
     * **1D Line:** Plot one or more Y channels against a selected X axis (or ``Point number``) across all active scans.
     * **2D Grid:** Rebin 2D step or fast grid scans into a 2D heatmap (``X``, ``Y``, and colour ``Z``) with a colorbar, automatically falling back to a scatter plot for ungridded points.
@@ -259,7 +259,7 @@ The keyword arguments are:
 
 * ``scans``: one scan ID or a list of them. By default only the latest scan is shown and the plot follows new scans as they start. ``plot("12")`` is the same as ``plot(scans=["12"])``.
 * ``x``, ``y``: the X channel and one or more Y channels for **1D** plots. By default Y is a fitted or detector channel, and X is the axis the fit used, otherwise the fastest scanned axis, otherwise ``Point number``. If a scan lacks the chosen X, ``Point number`` is used and the title says so.
-* ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes). By default X is the fast scanned axis, Y the next slower one, and Z a fitted or detector channel.
+* ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes). By default X is the fast scanned axis and Y the next slower one, from the scan's ``hints.dimensions`` (falling back to the first data fields), and Z is a fitted or detector channel.
 * ``mode``: ``"1d"`` (default), ``"2d"`` (alias ``"grid"``; a rebinned heatmap) or ``"contour"`` (filled contours). 2D plots show the most recent of the selected scans and fall back to a scatter plot when the points do not form a grid or cannot be contoured.
 * ``log``: logarithmic Y axis in 1D, or logarithmic colour scale (``log10`` of positive values) in 2D.
 * ``fits``: fit curves shown at first: ``True`` for all, or any of ``"gaussian"``, ``"d1"``, ``"d2"``. Fits that are not listed are still added to the legend, hidden, so one click shows them. Fits are only drawn against the X they were fitted on; derivatives use a second Y axis on the right (its scale is shown when a derivative is requested with ``fits``), and the legend title lists the fitted parameters.

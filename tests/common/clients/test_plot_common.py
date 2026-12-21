@@ -332,6 +332,26 @@ def test_plan_lines_falls_back_to_point_number(line_scans: dict[str, ScanRecord]
     assert (plan.x_choice, plan.missing_x_scans) == (POINT_NUMBER, ["2"])
 
 
+@pytest.mark.parametrize(
+    "start, picks, expected",
+    [
+        pytest.param(GRID_DIMS, ("y", None, None), ("y", "x", "det"), id="x_takes_y"),
+        pytest.param(GRID_DIMS, (None, "x", None), ("y", "x", "det"), id="y_takes_x"),
+        pytest.param(GRID_DIMS, (None, None, "x"), ("y", "det", "x"), id="z_takes_x"),
+        pytest.param({}, ("b", None, None), ("b", "a", "c"), id="positional_x"),
+        pytest.param({}, (None, "a", None), ("b", "a", "c"), id="positional_y"),
+        pytest.param({}, (None, None, "a"), ("b", "c", "a"), id="positional_z"),
+    ],
+)
+def test_resolve_2d_fields_defaults_avoid_picks(
+    start: dict, picks: tuple[str | None, str | None, str | None], expected: tuple
+):
+    fields = ["det", "x", "y"] if start else ["a", "b", "c"]
+    record = ScanRecord(data={f: [] for f in fields}, meta=ScanMeta(start=start))
+    x, y, z = picks
+    assert resolve_2d_fields(fields, x, y, z, record) == expected
+
+
 def test_plan_lines_ignores_scans_without_data(line_scans: dict[str, ScanRecord]):
     line_scans["3"] = ScanRecord()
     plan = plan_lines(line_scans, ["1", "3"], ["det"], "m", ALL_OFF)

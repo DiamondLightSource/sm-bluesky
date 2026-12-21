@@ -194,12 +194,13 @@ def resolve_2d_fields(
     z_field: str | None,
     record: ScanRecord | None = None,
 ) -> tuple[str | None, str | None, str | None]:
-    """Keep valid X, Y and Z choices; replace unset or invalid ones by defaults.
+    """Keep valid X, Y and Z choices; fill unset or invalid ones by defaults.
 
     With a ``record`` whose ``hints.dimensions`` give at least two axes in its
-    data, X is the fast (last) axis and Y the next slower one, and Z is chosen
-    like the 1D default Y. Otherwise the defaults are the first, second and
-    third fields.
+    data, X defaults to the fast (last) axis and Y to the next slower one;
+    otherwise to the first and second fields. Defaults avoid the channels
+    picked explicitly (swapping X and Y defaults on a clash). Z defaults to
+    a field not on X or Y, chosen like the 1D default Y.
     """
     if not fields:
         return None, None, None
@@ -209,18 +210,30 @@ def resolve_2d_fields(
     if len(axes) >= 2:
         default_xy = (axes[-1], axes[-2])
     else:
-        default_xy = (
-            candidates[0],
-            candidates[1] if len(candidates) > 1 else candidates[0],
-        )
-    z_options = [f for f in candidates if f not in default_xy]
+        default_xy = (candidates[0], candidates[min(1, len(candidates) - 1)])
+    rest = [f for f in candidates if f not in default_xy]
+    x_pick, y_pick, z_pick = (
+        f if f in fields else None for f in (x_field, y_field, z_field)
+    )
+    taken = {f for f in (x_pick, y_pick, z_pick) if f is not None}
+
+    def fill(pick: str | None, order: list[str]) -> str:
+        if pick is not None:
+            return pick
+        choice = next((f for f in order if f not in taken), order[0])
+        taken.add(choice)
+        return choice
+
+    dx, dy = default_xy
+    x = fill(x_pick, [dx, dy, *rest])
+    y = fill(y_pick, [dy, dx, *rest])
+    if z_pick is not None:
+        return x, y, z_pick
+    z_options = [f for f in candidates if f not in (x, y)]
     if record is not None and z_options:
-        default_z = default_y({0: record}, [0], z_options)
+        z = default_y({0: record}, [0], z_options)
     else:
-        default_z = candidates[2] if len(candidates) > 2 else candidates[-1]
-    defaults = (*default_xy, default_z)
-    chosen = (x_field, y_field, z_field)
-    x, y, z = (c if c in fields else d for c, d in zip(chosen, defaults, strict=True))
+        z = z_options[0] if z_options else candidates[-1]
     return x, y, z
 
 
