@@ -93,16 +93,19 @@ def default_x(
 ) -> str:
     """Pick X: the single fitted X, else a scan axis all scans have, else points.
 
-    Unlike the Matplotlib window (which starts on point number), the notebook
-    plot starts on the scanned motor so live scans are not redrawn against a
-    new X when their fits arrive.
+    Scan axes are tried fastest first when ``hints.dimensions`` lists several
+    (as for 2D plots). Unlike the Matplotlib window (which starts on point
+    number), the notebook plot starts on a scanned axis so live scans are not
+    redrawn against a new X when their fits arrive.
     """
     fit_xs = fit_x_axes(scans_source, scan_ids, y_fields)
     if len(fit_xs) == 1:
         return next(iter(fit_xs))
     records = [scans_source[s] for s in scan_ids]
     for record in records:
-        for axis in record.meta.scan_axes:
+        dims = record.meta.primary_dimensions
+        axes = [f for group in reversed(dims) for f in group] or record.meta.scan_axes
+        for axis in axes:
             if all(axis in r.data for r in records):
                 return axis
     return POINT_NUMBER
@@ -183,7 +186,7 @@ class NotebookPlot:
         Channels to plot. In 1D mode ``y`` may be a list; 2D modes use its
         first entry. If unset, Y is chosen as in the Matplotlib window
         (fitted, then detector channels) and X by :func:`default_x` (the
-        fitted X, then the scanned motor, then point number).
+        fitted X, then the fastest scanned axis, then point number).
     mode : str | PlotMode, optional
         ``"1d"`` (default), ``"2d"``/``"grid"`` or ``"contour"``.
     log : bool, optional

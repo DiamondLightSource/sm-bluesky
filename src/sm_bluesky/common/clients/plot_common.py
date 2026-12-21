@@ -176,20 +176,13 @@ def fit_x_axes(
 def scan_axis_fields(record: ScanRecord) -> list[str]:
     """One data field per scanned axis, slow axis first (bluesky order).
 
-    Uses the start document's primary dimensions, else one group per entry
-    in ``motors``; each group contributes its first field present in data.
+    Only the start document's ``hints.dimensions`` are used: the order of
+    ``motors`` is not standardised between plans. Each dimension contributes
+    its first field present in data.
     """
-    meta = record.meta
-    groups = meta.primary_dimensions or [
-        [
-            *(a for a in meta.scan_axes if a == motor or a.startswith(f"{motor}-")),
-            *(f for f in record.data if f.startswith(f"{motor}-")),
-        ]
-        for motor in map(str, meta.start.get("motors", []))
-    ]
     return [
         next(f for f in group if f in record.data)
-        for group in groups
+        for group in record.meta.primary_dimensions
         if any(f in record.data for f in group)
     ]
 
@@ -203,9 +196,10 @@ def resolve_2d_fields(
 ) -> tuple[str | None, str | None, str | None]:
     """Keep valid X, Y and Z choices; replace unset or invalid ones by defaults.
 
-    With a ``record`` that has at least two scanned axes in its data, X is the
-    fast (last) axis and Y the next slower one, and Z is chosen like the 1D
-    default Y. Otherwise the defaults are the first, second and third fields.
+    With a ``record`` whose ``hints.dimensions`` give at least two axes in its
+    data, X is the fast (last) axis and Y the next slower one, and Z is chosen
+    like the 1D default Y. Otherwise the defaults are the first, second and
+    third fields.
     """
     if not fields:
         return None, None, None

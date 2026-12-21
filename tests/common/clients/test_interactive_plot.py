@@ -703,9 +703,11 @@ def test_2d_auto_axes_follow_new_scan(
     win.on_mode_change(PlotMode.GRID_2D)
     scans["new"] = ScanRecord(meta=new_meta)  # start document, no data yet
     win.update_plot()
+    waiting = (win.x_field, win.y_field, win.z_field)
     scans["new"].data.update({"det": [1.0], "x": [0.0], "y": [0.0]})  # first event
     win.update_plot()
-    assert (_radio_2d(win), win.ax.get_title()) == (
+    assert (waiting, _radio_2d(win), win.ax.get_title()) == (
+        (None, None, None),
         expected,
         f"Scan new: {expected[2]}",
     )

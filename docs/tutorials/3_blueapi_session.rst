@@ -258,7 +258,7 @@ Instead of the Matplotlib side panel, the notebook plot is controlled in two way
 The keyword arguments are:
 
 * ``scans``: one scan ID or a list of them. By default only the latest scan is shown and the plot follows new scans as they start. ``plot("12")`` is the same as ``plot(scans=["12"])``.
-* ``x``, ``y``: the X channel and one or more Y channels for **1D** plots. By default Y is a fitted or detector channel, and X is the axis the fit used, otherwise the scanned motor, otherwise ``Point number``. If a scan lacks the chosen X, ``Point number`` is used and the title says so.
+* ``x``, ``y``: the X channel and one or more Y channels for **1D** plots. By default Y is a fitted or detector channel, and X is the axis the fit used, otherwise the fastest scanned axis, otherwise ``Point number``. If a scan lacks the chosen X, ``Point number`` is used and the title says so.
 * ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes). By default X is the fast scanned axis, Y the next slower one, and Z a fitted or detector channel.
 * ``mode``: ``"1d"`` (default), ``"2d"`` (alias ``"grid"``; a rebinned heatmap) or ``"contour"`` (filled contours). 2D plots show the most recent of the selected scans and fall back to a scatter plot when the points do not form a grid or cannot be contoured.
 * ``log``: logarithmic Y axis in 1D, or logarithmic colour scale (``log10`` of positive values) in 2D.

@@ -140,8 +140,8 @@ GRID_DIMS = {"hints": {"dimensions": [[["y"], "primary"], [["x"], "primary"]]}}
         pytest.param(
             ["det", "x-user_readback", "y-user_readback"],
             {"motors": ["y", "x"]},
-            ("x-user_readback", "y-user_readback", "det"),
-            id="motor_fields",
+            ("det", "x-user_readback", "y-user_readback"),
+            id="motors_without_dimensions_positional",
         ),
         pytest.param(
             ["mon", "det", "x", "y"],

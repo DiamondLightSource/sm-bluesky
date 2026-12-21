@@ -358,12 +358,7 @@ class InteractivePlotWindow:
         self.widgets["check_fit"].on_clicked(self.on_fit_toggle)
 
     def _resolve_2d_fields(self, fields: list[str]) -> None:
-        """Choose X, Y and Z: manual picks if present, else scan defaults.
-
-        Keeps the current choice while the scan has no data yet.
-        """
-        if not fields:
-            return
+        """Choose X, Y and Z: manual picks if present, else scan defaults."""
         s_id = self.get_2d_scan()
         record = self.scans_source[s_id] if s_id is not None else None
         manual_x, manual_y, manual_z = self._manual_2d

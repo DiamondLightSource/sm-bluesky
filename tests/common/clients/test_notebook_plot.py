@@ -758,11 +758,31 @@ def test_scan_label(start: dict, expected: str):
             id="axis_from_one_scan_present_in_all",
         ),
         pytest.param([{}], [ScanMeta()], POINT_NUMBER, id="point_number"),
+        pytest.param(
+            [{}],
+            [
+                ScanMeta(
+                    start={
+                        "hints": {
+                            "dimensions": [[["s"], "primary"], [["m"], "primary"]]
+                        }
+                    }
+                )
+            ],
+            "m",
+            id="fast_dimension_first",
+        ),
+        pytest.param(
+            [{}],
+            [ScanMeta(start={"motors": ["s", "m"]})],
+            "s",
+            id="motors_in_given_order",
+        ),
     ],
 )
 def test_default_x(analyses: list[dict], metas: list[ScanMeta], expected: str):
     scans = {
-        str(i): ScanRecord(data={"m": [1], "det": [2]}, analysis=a, meta=m)
+        str(i): ScanRecord(data={"m": [1], "s": [1], "det": [2]}, analysis=a, meta=m)
         for i, (a, m) in enumerate(zip(analyses, metas, strict=True))
     }
     assert default_x(scans, list(scans), ["det"]) == expected
