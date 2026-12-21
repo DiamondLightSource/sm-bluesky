@@ -33,19 +33,9 @@ class FitCurve(StrEnum):
     D2 = "d²/dx²"
 
 
-class PlotBackend(StrEnum):
-    """Plotting libraries ``BlueAPISession.plot`` can draw with."""
-
-    AUTO = "auto"
-    MATPLOTLIB = "matplotlib"
-    PLOTLY = "plotly"
-
-
 DEFAULT_CMAP = "viridis"
-NO_FIELDS = "(no data)"
 MAX_YLABEL_CHANNELS = 2
 MAX_FIT_METRICS = 3
-MAX_VISIBLE_SCANS = 10
 DERIVATIVES = (FitCurve.D1, FitCurve.D2)
 
 
@@ -69,36 +59,6 @@ class PlotWindow(Protocol):
         ...
 
 
-def in_jupyter_kernel() -> bool:
-    """Return True when running inside a Jupyter (ZMQ) kernel, e.g. under JEG."""
-    try:
-        from IPython.core.getipython import get_ipython
-    except ImportError:
-        return False
-    shell = get_ipython()
-    return shell is not None and any(
-        cls.__name__ == "ZMQInteractiveShell" for cls in type(shell).__mro__
-    )
-
-
-def resolve_backend(backend: str | PlotBackend) -> PlotBackend:
-    """Turn a backend name into a concrete backend, detecting ``"auto"``.
-
-    ``"auto"`` picks Plotly inside a Jupyter kernel (where a desktop window
-    cannot open) and Matplotlib otherwise.
-    """
-    try:
-        choice = PlotBackend(str(backend).lower())
-    except ValueError:
-        options = ", ".join(repr(str(b)) for b in PlotBackend)
-        raise ValueError(
-            f"Unknown plot backend {backend!r}; choose from {options}."
-        ) from None
-    if choice is PlotBackend.AUTO:
-        return PlotBackend.PLOTLY if in_jupyter_kernel() else PlotBackend.MATPLOTLIB
-    return choice
-
-
 _MODE_ALIASES = {
     "1d": PlotMode.LINE_1D,
     "line": PlotMode.LINE_1D,
@@ -107,37 +67,20 @@ _MODE_ALIASES = {
     "heatmap": PlotMode.GRID_2D,
     "contour": PlotMode.CONTOUR_2D,
 }
-_FIT_ALIASES = {
-    "gaussian": FitCurve.GAUSSIAN,
-    "d1": FitCurve.D1,
-    "d2": FitCurve.D2,
-}
 
 
 def parse_mode(mode: str | PlotMode) -> PlotMode:
-    """Accept a ``PlotMode`` or a short name: "1d", "2d"/"grid", "contour"."""
+    """Accept a ``PlotMode`` or a short name: "1d", "2d"/"grid", "contour".
+
+    Used by ``NotebookPlot`` and by ``BlueAPISession.plot`` (which must not
+    import Plotly to validate the mode for the Matplotlib backend).
+    """
     key = str(mode)
     for name, value in (*_MODE_ALIASES.items(), *((m.value, m) for m in PlotMode)):
         if key.lower() == name.lower():
             return value
-    options = ", ".join(repr(m) for m in (*_MODE_ALIASES, *PlotMode))
+    options = ", ".join(repr(m) for m in (*_MODE_ALIASES, *(m.value for m in PlotMode)))
     raise ValueError(f"Unknown plot mode {mode!r}; choose from {options}.")
-
-
-def parse_fits(fits: bool | str | Iterable[str] | None) -> dict[FitCurve, bool]:
-    """Which fit curves start visible: True for all, or names such as "d1"."""
-    if fits is None or isinstance(fits, bool):
-        return dict.fromkeys(FitCurve, bool(fits))
-    names = [fits] if isinstance(fits, str) else list(fits)
-    states = dict.fromkeys(FitCurve, False)
-    lookup = {**_FIT_ALIASES, **{str(k).lower(): k for k in FitCurve}}
-    for name in names:
-        kind = lookup.get(str(name).lower())
-        if kind is None:
-            options = ", ".join(repr(n) for n in lookup)
-            raise ValueError(f"Unknown fit curve {name!r}; choose from {options}.")
-        states[kind] = True
-    return states
 
 
 def has_positive_number(values: Any) -> bool:
@@ -149,12 +92,6 @@ def has_positive_number(values: Any) -> bool:
     if isinstance(values, list | tuple | np.ndarray):
         return any(has_positive_number(v) for v in values)
     return False
-
-
-def scan_label(scan_id: Any, record: ScanRecord) -> str:
-    """Name a scan by its ID and, when known, the plan that produced it."""
-    plan_name = record.meta.start.get("plan_name")
-    return f"Scan {scan_id} ({plan_name})" if plan_name else f"Scan {scan_id}"
 
 
 def n_points(data: Mapping[str, Sequence[Any]]) -> int:
@@ -173,20 +110,6 @@ def x_values(data: Mapping[str, Sequence[Any]], x_field: str) -> Sequence[Any]:
 def ordered_scans(scans: Sequence[Any], active: Collection[Any]) -> list[Any]:
     """Return the active scan IDs in scan order."""
     return [s for s in scans if s in active]
-
-
-def visible_scans(
-    scans: Sequence[Any], active: Collection[Any], max_items: int = MAX_VISIBLE_SCANS
-) -> list[Any]:
-    """Return the active scans topped up with the most recent, in scan order."""
-    visible = list(active)
-    for s in reversed(scans):
-        if len(visible) >= max_items:
-            break
-        if s not in visible:
-            visible.append(s)
-    visible.sort(key=lambda s: scans.index(s))
-    return visible
 
 
 def latest_scan(scans: Sequence[Any], active: Collection[Any]) -> Any | None:
@@ -248,23 +171,6 @@ def fit_x_axes(
             if (summary := analysis.get(y)) is not None:
                 xs.add(summary.x)
     return xs
-
-
-def default_x(
-    scans_source: Mapping[Any, ScanRecord],
-    scan_ids: Sequence[Any],
-    y_fields: Iterable[str],
-) -> str:
-    """Pick X: the single fitted X, else a scan axis all scans have, else points."""
-    fit_xs = fit_x_axes(scans_source, scan_ids, y_fields)
-    if len(fit_xs) == 1:
-        return next(iter(fit_xs))
-    records = [scans_source[s] for s in scan_ids]
-    for record in records:
-        for axis in record.meta.scan_axes:
-            if all(axis in r.data for r in records):
-                return axis
-    return POINT_NUMBER
 
 
 def resolve_2d_fields(

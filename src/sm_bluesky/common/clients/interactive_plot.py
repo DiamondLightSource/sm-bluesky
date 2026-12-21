@@ -19,7 +19,6 @@ from .plot_common import (
     DERIVATIVES,
     MAX_FIT_METRICS,
     MAX_YLABEL_CHANNELS,
-    NO_FIELDS,
     FitCurve,
     PlotMode,
     active_fields,
@@ -39,7 +38,6 @@ from .plot_common import (
     positive_range,
     resolve_2d_fields,
     title_notes,
-    visible_scans,
 )
 from .scan_models import POINT_NUMBER, FitSummary, ScanRecord
 
@@ -47,11 +45,12 @@ __all__ = [
     "DEFAULT_CMAP",
     "MAX_FIT_METRICS",
     "MAX_YLABEL_CHANNELS",
-    "NO_FIELDS",
     "FitCurve",
     "InteractivePlotWindow",
     "PlotMode",
 ]
+
+NO_FIELDS = "(no data)"
 
 # Axes and widget boxes in figure fractions: (left, bottom, width, height)
 AX_1D = (0.09, 0.10, 0.63, 0.83)
@@ -210,7 +209,15 @@ class InteractivePlotWindow:
 
     def get_visible_scans(self) -> list[Any]:
         """Return up to 10 active and most recent scan IDs in scan order."""
-        return visible_scans(self.scans, self.active_scans)
+        max_items = 10
+        visible = list(self.active_scans)
+        for s in reversed(self.scans):
+            if len(visible) >= max_items:
+                break
+            if s not in visible:
+                visible.append(s)
+        visible.sort(key=lambda s: self.scans.index(s))
+        return visible
 
     def get_2d_scan(self) -> Any | None:
         """Return the most recent active scan ID for 2D plotting, or None."""
@@ -529,7 +536,7 @@ class InteractivePlotWindow:
                 )
 
         self.ax.set_xlabel(plan.x_choice)
-        self.ax.set_ylabel(self._format_ylabel(plan.y_labels))
+        self.ax.set_ylabel(format_ylabel(plan.y_labels))
         self.ax.set_title("Live Plot" + title_notes(plan))
         self.ax.grid(True)
         self._draw_legend_and_fit_text(plan.x_choice, plan.fitted)
@@ -554,11 +561,6 @@ class InteractivePlotWindow:
             self.ax_deriv.plot(
                 *xy, linestyle=style, marker=".", color=colour, label=label
             )
-
-    @staticmethod
-    def _format_ylabel(y_labels: list[str]) -> str:
-        """Name the plotted channels, or summarise when there are too many."""
-        return format_ylabel(y_labels)
 
     def _draw_legend_and_fit_text(
         self, x_choice: str, fitted: list[tuple[Any, FitSummary]]

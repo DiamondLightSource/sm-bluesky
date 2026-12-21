@@ -1,17 +1,21 @@
 import sys
 from collections.abc import Iterator
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 from blueapi.config import ApplicationConfig
 
-from sm_bluesky.common.clients.blueapi_session import BlueAPISession
-from sm_bluesky.common.clients.plot_common import PlotBackend
+from sm_bluesky.common.clients.blueapi_session import (
+    BlueAPISession,
+    PlotBackend,
+    in_jupyter_kernel,
+    resolve_backend,
+)
 
 MPL_WINDOW = "sm_bluesky.common.clients.interactive_plot.InteractivePlotWindow"
 NOTEBOOK_PLOT = "sm_bluesky.common.clients.notebook_plot.NotebookPlot"
-IN_KERNEL = "sm_bluesky.common.clients.plot_common.in_jupyter_kernel"
+IN_KERNEL = "sm_bluesky.common.clients.blueapi_session.in_jupyter_kernel"
 
 
 @pytest.fixture
@@ -59,19 +63,13 @@ def test_plot_backend_selection(
     session.plot_backend = session_backend
     with patch(IN_KERNEL, return_value=in_kernel):
         session.plot(backend=backend)
-    assert {b: w.call_count for b, w in windows.items()} == {
-        b: int(b is expected) for b in windows
-    }
-    assert session._active_plot_windows == [windows[expected].return_value]
-
-
-def test_plot_default_backend_is_auto(session: BlueAPISession):
-    assert session.plot_backend == PlotBackend.AUTO
-
-
-def test_plot_unknown_backend_raises(session: BlueAPISession):
-    with pytest.raises(ValueError, match="Unknown plot backend"):
-        session.plot(backend="bokeh")
+    assert (
+        {b: w.call_count for b, w in windows.items()},
+        session._active_plot_windows,
+    ) == (
+        {b: int(b is expected) for b in windows},
+        [windows[expected].return_value],
+    )
 
 
 @pytest.mark.parametrize("backend", list(PlotBackend)[1:])
@@ -103,6 +101,7 @@ def test_matplotlib_window_arguments(
         pytest.param((), {}, None, id="follow_latest"),
         pytest.param(("5",), {}, ["5"], id="scan_id"),
         pytest.param(("5",), {"scans": ["1", "2"]}, ["1", "2"], id="scans_win"),
+        pytest.param((), {"scans": ["1"]}, ["1"], id="scans"),
     ],
 )
 def test_plotly_plot_arguments(
@@ -136,6 +135,7 @@ def test_plotly_plot_arguments(
         ({"mode": "2d"}, "mode"),
         ({"log": True}, "log"),
         ({"fits": "d1"}, "fits"),
+        ({"keep_previous": True}, "keep_previous"),
         ({"x": "m", "log": True}, "x, log"),
     ],
 )
@@ -176,8 +176,10 @@ def test_close_plots(session: BlueAPISession):
     wins = [MagicMock(), MagicMock()]
     session._active_plot_windows = list(wins)
     session.close_plots()
-    assert [w.close.call_count for w in wins] == [1, 1]
-    assert session._active_plot_windows == []
+    assert ([w.close.call_count for w in wins], session._active_plot_windows) == (
+        [1, 1],
+        [],
+    )
 
 
 @pytest.mark.parametrize("update_data, n_updates", [(True, 1), (False, 0)])
@@ -187,3 +189,116 @@ def test_refresh_plots(session: BlueAPISession, update_data: bool, n_updates: in
     session._active_plot_windows = [win]
     session._refresh_plots(update_data=update_data)
     assert (win.update_plot.call_count, win.flush.call_count) == (n_updates, 1)
+
+
+def test_plotly_scan_id_ignored_when_scans_given(
+    session: BlueAPISession,
+    windows: dict[PlotBackend, MagicMock],
+    mock_secho: MagicMock,
+):
+    session.plot("5", scans=["1"], backend="plotly")
+    mock_secho.assert_called_once_with(
+        "Ignoring scan_id='5' because scans is given.", fg="yellow"
+    )
+
+
+@pytest.mark.parametrize(
+    "keep_previous, expected_open",
+    [(False, [False, False, True]), (True, [True, True, True])],
+)
+def test_new_notebook_plot_replaces_earlier_ones(
+    session: BlueAPISession, keep_previous: bool, expected_open: list[bool]
+):
+    matplotlib_win = MagicMock()
+    session._active_plot_windows = [matplotlib_win]
+    created = []
+    with patch("IPython.display.display"):
+        for _ in range(3):
+            session.plot(backend="plotly", keep_previous=keep_previous)
+            created.append(session._active_plot_windows[-1])
+    still_live = [w for w, live in zip(created, expected_open, strict=True) if live]
+    assert (
+        [w.is_open() for w in created],
+        session._active_plot_windows,
+        matplotlib_win.close.called,
+    ) == (expected_open, [matplotlib_win, *still_live], False)
+
+
+@pytest.mark.parametrize(
+    "fail_in, expected_calls",
+    [("update_plot", (1, 0, 1, 1)), ("flush", (1, 1, 1, 1))],
+)
+def test_refresh_survives_failing_window(
+    session: BlueAPISession,
+    mock_secho: MagicMock,
+    fail_in: str,
+    expected_calls: tuple[int, ...],
+):
+    bad, good = MagicMock(), MagicMock()
+    getattr(bad, fail_in).side_effect = RuntimeError("boom")
+    session._active_plot_windows = [bad, good]
+    session._refresh_plots(update_data=True)
+    assert (
+        bad.update_plot.call_count,
+        bad.flush.call_count,
+        good.update_plot.call_count,
+        good.flush.call_count,
+        mock_secho.call_args_list,
+    ) == (
+        *expected_calls,
+        [call("Warning: Could not refresh a plot: boom", fg="yellow")],
+    )
+
+
+class ZMQInteractiveShell:
+    pass
+
+
+class KernelSubclass(ZMQInteractiveShell):
+    pass
+
+
+class TerminalInteractiveShell:
+    pass
+
+
+@pytest.mark.parametrize(
+    "shell, expected",
+    [
+        pytest.param(None, False, id="no_ipython"),
+        pytest.param(TerminalInteractiveShell(), False, id="terminal"),
+        pytest.param(ZMQInteractiveShell(), True, id="kernel"),
+        pytest.param(KernelSubclass(), True, id="kernel_subclass"),
+    ],
+)
+def test_in_jupyter_kernel(shell: Any, expected: bool):
+    with patch("IPython.core.getipython.get_ipython", return_value=shell):
+        assert in_jupyter_kernel() is expected
+
+
+def test_in_jupyter_kernel_without_ipython():
+    with patch.dict(sys.modules, {"IPython.core.getipython": None}):
+        assert in_jupyter_kernel() is False
+
+
+@pytest.mark.parametrize(
+    "backend, in_kernel, expected",
+    [
+        ("auto", True, PlotBackend.PLOTLY),
+        ("auto", False, PlotBackend.MATPLOTLIB),
+        (PlotBackend.AUTO, True, PlotBackend.PLOTLY),
+        ("Plotly", False, PlotBackend.PLOTLY),
+        ("matplotlib", True, PlotBackend.MATPLOTLIB),
+    ],
+)
+def test_resolve_backend(backend: str, in_kernel: bool, expected: PlotBackend):
+    with patch(
+        IN_KERNEL,
+        return_value=in_kernel,
+    ):
+        assert resolve_backend(backend) is expected
+
+
+def test_resolve_backend_unknown_raises():
+    with pytest.raises(ValueError, match="Unknown plot backend 'bokeh'"):
+        resolve_backend("bokeh")

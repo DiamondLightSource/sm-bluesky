@@ -256,19 +256,19 @@ Instead of the Matplotlib side panel, the notebook plot is controlled in two way
 
 The keyword arguments are:
 
-* ``scans``: one scan ID or a list of them. By default only the latest scan is shown and the plot follows new scans as they start.
+* ``scans``: one scan ID or a list of them. By default only the latest scan is shown and the plot follows new scans as they start. ``plot("12")`` is the same as ``plot(scans=["12"])``.
 * ``x``, ``y``: the X channel and one or more Y channels for **1D** plots. By default Y is a fitted or detector channel, and X is the axis the fit used, otherwise the scanned motor, otherwise ``Point number``. If a scan lacks the chosen X, ``Point number`` is used and the title says so.
-* ``z``: the colour channel for **2D** plots (``x`` and ``y`` then choose the two axes).
+* ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes).
 * ``mode``: ``"1d"`` (default), ``"2d"`` (alias ``"grid"``; a rebinned heatmap) or ``"contour"`` (filled contours). 2D plots show the most recent of the selected scans and fall back to a scatter plot when the points do not form a grid or cannot be contoured.
 * ``log``: logarithmic Y axis in 1D, or logarithmic colour scale (``log10`` of positive values) in 2D.
-* ``fits``: fit curves shown at first: ``True`` for all, or any of ``"gaussian"``, ``"d1"``, ``"d2"``. Fits that are not listed are still added to the legend, hidden, so one click shows them. Fits are only drawn against the X they were fitted on; derivatives use a second Y axis on the right, and the legend title lists the fitted parameters.
+* ``fits``: fit curves shown at first: ``True`` for all, or any of ``"gaussian"``, ``"d1"``, ``"d2"``. Fits that are not listed are still added to the legend, hidden, so one click shows them. Fits are only drawn against the X they were fitted on; derivatives use a second Y axis on the right (its scale is shown when a derivative is requested with ``fits``), and the legend title lists the fitted parameters.
 * ``cmap``: a Plotly colour scale name for 2D plots (for example ``"viridis"``, ``"plasma"`` or ``"viridis_r"``).
 
-Every ``plot()`` call adds a new live figure. To stop them all refreshing (for example after re-running cells), call ``session.close_plots()``.
+Each ``plot()`` call starts a new live figure and stops the earlier notebook figures refreshing (they stay in the notebook as they were), so re-running a cell does not pile up live plots. Pass ``keep_previous=True`` to keep several figures live at once, for example a 1D and a 2D view of the same scan. ``session.close_plots()`` stops all of them.
 
 .. note::
 
-    The figure is displayed with the ``application/vnd.plotly.v1+json`` output type, which JupyterLab (3 or later) and Jupyter Notebook (7 or later) render through the ``jupyterlab-plotly`` extension. The extension is installed together with the ``plotly`` Python package, so under JEG ``plotly`` must be installed both in the kernel image (it comes with ``sm-bluesky[client]``) and in the environment that runs the JupyterLab server. Without the extension the cell shows only ``<Plotly figure: ...>``.
+    The figure is displayed with the ``application/vnd.plotly.v1+json`` output type, which JupyterLab 4+ and Jupyter Notebook 7+ render through the ``jupyterlab-plotly`` extension. The extension is installed together with the ``plotly`` Python package, so under JEG ``plotly`` must be installed both in the kernel image (it comes with ``sm-bluesky[client]``) and in the environment that runs the JupyterLab server, at roughly matching versions (the same major version). Without the extension the cell shows only ``<Plotly figure: ...>``.
 
 
 Session Caching & Variable Persistence

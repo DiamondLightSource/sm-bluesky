@@ -154,6 +154,7 @@ def test_start_shell(mock_start: MagicMock, session: BlueAPISession) -> None:
         "show_devices": session.print_devices,
         "scans": session.scans,
         "plot": session.plot,
+        "close_plots": session.close_plots,
         "run": session.run,
         "fit_scan": session.fit_scan,
         "set_fit_axes": session.set_fit_axes,

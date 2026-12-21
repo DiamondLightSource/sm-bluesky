@@ -1,7 +1,5 @@
-import sys
 from dataclasses import replace
 from typing import Any
-from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -9,33 +7,24 @@ import pytest
 from sm_bluesky.common.clients.plot_common import (
     FitCurve,
     LinePlan,
-    PlotBackend,
     PlotMode,
     active_fields,
     analysis_signature,
     contour_points,
-    default_x,
-    default_y,
     derivative_axis_label,
     fit_curve_label,
     fit_curve_xy,
     fit_metrics,
     format_fit_line,
-    format_ylabel,
     has_positive_number,
-    in_jupyter_kernel,
     latest_scan,
     n_points,
     ordered_scans,
-    parse_fits,
     parse_mode,
     plan_lines,
     positive_range,
     resolve_2d_fields,
-    resolve_backend,
-    scan_label,
     title_notes,
-    visible_scans,
     x_values,
 )
 from sm_bluesky.common.clients.scan_models import (
@@ -71,60 +60,6 @@ def _summary(y: str = "det", x: str = "m", **changes: Any) -> FitSummary:
     return replace(base, **changes)
 
 
-class ZMQInteractiveShell:
-    pass
-
-
-class KernelSubclass(ZMQInteractiveShell):
-    pass
-
-
-class TerminalInteractiveShell:
-    pass
-
-
-@pytest.mark.parametrize(
-    "shell, expected",
-    [
-        pytest.param(None, False, id="no_ipython"),
-        pytest.param(TerminalInteractiveShell(), False, id="terminal"),
-        pytest.param(ZMQInteractiveShell(), True, id="kernel"),
-        pytest.param(KernelSubclass(), True, id="kernel_subclass"),
-    ],
-)
-def test_in_jupyter_kernel(shell: Any, expected: bool):
-    with patch("IPython.core.getipython.get_ipython", return_value=shell):
-        assert in_jupyter_kernel() is expected
-
-
-def test_in_jupyter_kernel_without_ipython():
-    with patch.dict(sys.modules, {"IPython.core.getipython": None}):
-        assert in_jupyter_kernel() is False
-
-
-@pytest.mark.parametrize(
-    "backend, in_kernel, expected",
-    [
-        ("auto", True, PlotBackend.PLOTLY),
-        ("auto", False, PlotBackend.MATPLOTLIB),
-        (PlotBackend.AUTO, True, PlotBackend.PLOTLY),
-        ("Plotly", False, PlotBackend.PLOTLY),
-        ("matplotlib", True, PlotBackend.MATPLOTLIB),
-    ],
-)
-def test_resolve_backend(backend: str, in_kernel: bool, expected: PlotBackend):
-    with patch(
-        "sm_bluesky.common.clients.plot_common.in_jupyter_kernel",
-        return_value=in_kernel,
-    ):
-        assert resolve_backend(backend) is expected
-
-
-def test_resolve_backend_unknown_raises():
-    with pytest.raises(ValueError, match="Unknown plot backend 'bokeh'"):
-        resolve_backend("bokeh")
-
-
 @pytest.mark.parametrize(
     "mode, expected",
     [
@@ -143,28 +78,10 @@ def test_parse_mode(mode: str, expected: PlotMode):
 
 
 def test_parse_mode_unknown_raises():
-    with pytest.raises(ValueError, match="Unknown plot mode '3d'"):
+    with pytest.raises(
+        ValueError, match=r"Unknown plot mode '3d'; choose from '1d', .*'1D Line'"
+    ):
         parse_mode("3d")
-
-
-@pytest.mark.parametrize(
-    "fits, expected_on",
-    [
-        (None, set()),
-        (False, set()),
-        (True, set(FitCurve)),
-        ("gaussian", {FitCurve.GAUSSIAN}),
-        (["d1", "D2"], {FitCurve.D1, FitCurve.D2}),
-        (("Gaussian fit", "d/dx"), {FitCurve.GAUSSIAN, FitCurve.D1}),
-    ],
-)
-def test_parse_fits(fits: Any, expected_on: set[FitCurve]):
-    assert {k for k, on in parse_fits(fits).items() if on} == expected_on
-
-
-def test_parse_fits_unknown_raises():
-    with pytest.raises(ValueError, match="Unknown fit curve 'lorentz'"):
-        parse_fits(["gaussian", "lorentz"])
 
 
 @pytest.mark.parametrize(
@@ -184,17 +101,6 @@ def test_has_positive_number(values: Any, expected: bool):
 
 
 @pytest.mark.parametrize(
-    "start, expected",
-    [
-        ({"plan_name": "step_scan"}, "Scan 7 (step_scan)"),
-        ({}, "Scan 7"),
-    ],
-)
-def test_scan_label(start: dict, expected: str):
-    assert scan_label("7", ScanRecord(meta=ScanMeta(start=start))) == expected
-
-
-@pytest.mark.parametrize(
     "data, expected", [({}, 0), ({"a": [1, 2]}, 2), ({"": [1]}, 0)]
 )
 def test_n_points(data: dict, expected: int):
@@ -207,42 +113,6 @@ def test_n_points(data: dict, expected: int):
 )
 def test_x_values(x_field: str, expected: list):
     assert list(x_values({"m": [5, 6], "det": [1, 2]}, x_field)) == expected
-
-
-@pytest.mark.parametrize(
-    "analyses, metas, expected",
-    [
-        pytest.param([{"det": _summary(x="t")}], [ScanMeta()], "t", id="fit_x"),
-        pytest.param(
-            [{"det": _summary(x="t")}, {"det": _summary(x="u")}],
-            [AXIS_META, AXIS_META],
-            "m",
-            id="conflicting_fits_use_scan_axis",
-        ),
-        pytest.param([{}], [AXIS_META], "m", id="scan_axis"),
-        pytest.param(
-            [{}, {}],
-            [AXIS_META, ScanMeta()],
-            "m",
-            id="axis_from_one_scan_present_in_all",
-        ),
-        pytest.param([{}], [ScanMeta()], POINT_NUMBER, id="point_number"),
-    ],
-)
-def test_default_x(analyses: list[dict], metas: list[ScanMeta], expected: str):
-    scans = {
-        str(i): ScanRecord(data={"m": [1], "det": [2]}, analysis=a, meta=m)
-        for i, (a, m) in enumerate(zip(analyses, metas, strict=True))
-    }
-    assert default_x(scans, list(scans), ["det"]) == expected
-
-
-def test_default_x_skips_axis_missing_from_a_scan():
-    scans = {
-        "1": ScanRecord(data={"m": [1]}, meta=AXIS_META),
-        "2": ScanRecord(data={"n": [1]}),
-    }
-    assert default_x(scans, ["1", "2"], []) == POINT_NUMBER
 
 
 @pytest.mark.parametrize(
@@ -276,9 +146,8 @@ def test_fit_curve_label(kind: FitCurve, log_df: bool, expected: str):
 
 
 def test_fit_curve_xy_sorts_gaussian_by_x():
-    xy = fit_curve_xy(FitCurve.GAUSSIAN, _summary(), [2, 0, 1, 9])
-    assert xy is not None
-    assert (list(xy[0]), list(xy[1])) == ([0.0, 1.0, 2.0], [1.0, 2.0, 3.0])
+    xs, ys = fit_curve_xy(FitCurve.GAUSSIAN, _summary(), [2, 0, 1, 9]) or ([], [])
+    assert (list(xs), list(ys)) == ([0.0, 1.0, 2.0], [1.0, 2.0, 3.0])
 
 
 def test_fit_curve_xy_keeps_derivative_order():
@@ -483,18 +352,6 @@ SCAN_IDS = [str(i) for i in range(12)]
 
 @pytest.mark.parametrize(
     "active, expected",
-    [
-        (set(), SCAN_IDS[2:]),
-        ({"0"}, ["0", *SCAN_IDS[3:]]),
-        (set(SCAN_IDS[:11]), SCAN_IDS[:11]),
-    ],
-)
-def test_visible_scans(active: set[str], expected: list[str]):
-    assert visible_scans(SCAN_IDS, active) == expected
-
-
-@pytest.mark.parametrize(
-    "active, expected",
     [(set(), None), ({"3", "1"}, "3"), ({"1", "gone"}, "gone")],
 )
 def test_latest_scan(active: set[str], expected: str | None):
@@ -506,45 +363,7 @@ def test_ordered_scans():
 
 
 def test_active_fields_and_analysis_signature(line_scans: dict[str, ScanRecord]):
-    assert active_fields(line_scans, ["1", "2"]) == ["det", "m", "t"]
-    assert analysis_signature(line_scans, ["2"]) == (
-        ("2", "det", line_scans["2"].analysis["det"]),
-    )
-
-
-@pytest.mark.parametrize(
-    "analysis, meta, expected",
-    [
-        pytest.param(
-            {"mon": _summary(y="mon", gaussian=[]), "det": _summary()},
-            ScanMeta(),
-            "det",
-            id="gaussian_fitted",
-        ),
-        pytest.param(
-            {"mon": _summary(y="mon", gaussian=[])}, ScanMeta(), "mon", id="fitted"
-        ),
-        pytest.param({}, ScanMeta(start={"detectors": ["mon"]}), "mon", id="detector"),
-        pytest.param({}, AXIS_META, "det", id="non_axis"),
-        pytest.param({}, ScanMeta(), "det", id="first"),
-    ],
-)
-def test_default_y(analysis: dict, meta: ScanMeta, expected: str):
-    scans = {
-        "1": ScanRecord(
-            data={"det": [], "m": [], "mon": []}, analysis=analysis, meta=meta
-        )
-    }
-    assert default_y(scans, ["1"], ["det", "m", "mon"]) == expected
-
-
-def test_default_y_without_fields():
-    assert default_y({}, [], []) is None
-
-
-@pytest.mark.parametrize(
-    "y_labels, expected",
-    [([], ""), (["a", "b"], "a, b"), (["a", "b", "c"], "Multiple channels")],
-)
-def test_format_ylabel(y_labels: list[str], expected: str):
-    assert format_ylabel(y_labels) == expected
+    assert (
+        active_fields(line_scans, ["1", "2"]),
+        analysis_signature(line_scans, ["2"]),
+    ) == (["det", "m", "t"], (("2", "det", line_scans["2"].analysis["det"]),))

@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from enum import StrEnum
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -14,18 +15,49 @@ from blueapi.client.event_bus import AnyEvent
 from blueapi.config import ApplicationConfig
 from blueapi.core import DataEvent
 
-from .plot_common import (
-    DEFAULT_CMAP,
-    PlotBackend,
-    PlotMode,
-    PlotWindow,
-    parse_mode,
-    resolve_backend,
-)
+from .plot_common import DEFAULT_CMAP, PlotMode, PlotWindow, parse_mode
 from .scan_analysis import FitResult, LastFit, ScanFitter
 from .scan_models import ScanMeta, ScanRecord
 
-__all__ = ["BlueAPISession", "FitResult", "LastFit"]
+__all__ = ["BlueAPISession", "FitResult", "LastFit", "PlotBackend"]
+
+
+class PlotBackend(StrEnum):
+    """Plotting libraries ``BlueAPISession.plot`` can draw with."""
+
+    AUTO = "auto"
+    MATPLOTLIB = "matplotlib"
+    PLOTLY = "plotly"
+
+
+def in_jupyter_kernel() -> bool:
+    """Return True when running inside a Jupyter (ZMQ) kernel, e.g. under JEG."""
+    try:
+        from IPython.core.getipython import get_ipython
+    except ImportError:
+        return False
+    shell = get_ipython()
+    return shell is not None and any(
+        cls.__name__ == "ZMQInteractiveShell" for cls in type(shell).__mro__
+    )
+
+
+def resolve_backend(backend: str | PlotBackend) -> PlotBackend:
+    """Turn a backend name into a concrete backend, detecting ``"auto"``.
+
+    ``"auto"`` picks Plotly inside a Jupyter kernel (where a desktop window
+    cannot open) and Matplotlib otherwise.
+    """
+    try:
+        choice = PlotBackend(str(backend).lower())
+    except ValueError:
+        options = ", ".join(repr(b.value) for b in PlotBackend)
+        raise ValueError(
+            f"Unknown plot backend {backend!r}; choose from {options}."
+        ) from None
+    if choice is PlotBackend.AUTO:
+        return PlotBackend.PLOTLY if in_jupyter_kernel() else PlotBackend.MATPLOTLIB
+    return choice
 
 
 class BlueAPISession:
@@ -137,6 +169,7 @@ class BlueAPISession:
                 "show_devices": self.print_devices,
                 "scans": self.scans,
                 "plot": self.plot,
+                "close_plots": self.close_plots,
                 "run": self.run,
                 "fit_scan": self.fit_scan,
                 "set_fit_axes": self.set_fit_axes,
@@ -152,9 +185,12 @@ class BlueAPISession:
     def _refresh_plots(self, update_data: bool = True) -> None:
         self._prune_plots()
         for win in self._active_plot_windows:
-            if update_data:
-                win.update_plot()
-            win.flush()
+            try:
+                if update_data:
+                    win.update_plot()
+                win.flush()
+            except Exception as e:
+                click.secho(f"Warning: Could not refresh a plot: {e}", fg="yellow")
 
     def _live_plot_during_task(self, func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
@@ -190,6 +226,7 @@ class BlueAPISession:
         log: bool = False,
         fits: bool | str | Iterable[str] | None = None,
         backend: str | PlotBackend | None = None,
+        keep_previous: bool = False,
     ) -> None:
         """Open a live plot of scan data that refreshes while plans run.
 
@@ -202,7 +239,9 @@ class BlueAPISession:
         Parameters
         ----------
         scan_id : Any | None, optional
-            Scan to show first; defaults to the latest scan.
+            Scan to show first; defaults to the latest scan. With Plotly it
+            pins the plot to this scan (same as ``scans=[scan_id]``) instead
+            of following the latest scan.
         cmap : str, optional
             Colour map for 2D plots.
         scans : Any | Sequence[Any] | None, optional
@@ -221,6 +260,10 @@ class BlueAPISession:
             ``"auto"``, ``"plotly"`` or ``"matplotlib"``; defaults to
             ``self.plot_backend`` (``"auto"``: Plotly inside a Jupyter kernel,
             Matplotlib otherwise).
+        keep_previous : bool, optional
+            (Plotly) Keep earlier notebook plots refreshing. By default they
+            stop updating when a new one is opened, so re-running a cell does
+            not pile up live plots.
         """
         self._prune_plots()
         chosen = resolve_backend(backend or self.plot_backend)
@@ -233,8 +276,14 @@ class BlueAPISession:
                     "`pip install 'sm-bluesky[client]'` or pass "
                     "backend='matplotlib'."
                 ) from e
-            if scans is None and scan_id is not None:
-                scans = [scan_id]
+            if scan_id is not None:
+                if scans is None:
+                    scans = [scan_id]
+                else:
+                    click.secho(
+                        f"Ignoring scan_id={scan_id!r} because scans is given.",
+                        fg="yellow",
+                    )
             window: PlotWindow = NotebookPlot(
                 self.scans,
                 scans,
@@ -246,6 +295,11 @@ class BlueAPISession:
                 fits=fits,
                 cmap=cmap,
             )
+            if not keep_previous:
+                for win in self._active_plot_windows:
+                    if type(win) is type(window):  # earlier notebook plots
+                        win.close()
+                self._prune_plots()
         else:
             from .interactive_plot import InteractivePlotWindow
 
@@ -257,6 +311,7 @@ class BlueAPISession:
                 "mode": parse_mode(mode) is not PlotMode.LINE_1D,
                 "log": log,
                 "fits": fits is not None,
+                "keep_previous": keep_previous,
             }
             if ignored := [name for name, given in options.items() if given]:
                 click.secho(

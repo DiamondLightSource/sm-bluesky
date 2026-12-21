@@ -1,7 +1,8 @@
+import math
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
 import plotly.graph_objects as go
 import pytest
@@ -10,9 +11,12 @@ from sm_bluesky.common.clients.notebook_plot import (
     PLOT_CONFIG,
     PLOTLY_MIME,
     NotebookPlot,
+    default_x,
     figure_bundle,
+    parse_fits,
+    scan_label,
 )
-from sm_bluesky.common.clients.plot_common import FitCurve, PlotMode
+from sm_bluesky.common.clients.plot_common import FitCurve
 from sm_bluesky.common.clients.scan_models import (
     POINT_NUMBER,
     FitSummary,
@@ -29,6 +33,7 @@ STEP_META = ScanMeta(
         "hints": {"dimensions": [[["m"], "primary"]]},
     }
 )
+AXIS_META = ScanMeta(start={"hints": {"dimensions": [[["m"], "primary"]]}})
 GRID_X = [0.0, 1.0, 2.0] * 3
 GRID_Y = [0.0] * 3 + [1.0] * 3 + [2.0] * 3
 GRID_Z = [float(i + 1) for i in range(9)]
@@ -126,8 +131,10 @@ def test_explicit_scans(
 
 def test_missing_scans_warn(scans: dict[str, ScanRecord], mock_secho: MagicMock):
     plot = _plot(scans, ["1", "9", "10"])
-    assert plot.displayed_scans() == ["1"]
-    mock_secho.assert_called_once_with("Scan(s) not found: 9, 10", fg="red")
+    assert (plot.displayed_scans(), mock_secho.call_args_list) == (
+        ["1"],
+        [call("Scan(s) not found: 9, 10", fg="red")],
+    )
 
 
 def test_legend_groups_name_scan_and_plan(scans: dict[str, ScanRecord]):
@@ -155,11 +162,11 @@ def test_x_axis_choice(scans: dict[str, ScanRecord], x: str | None, expected_x: 
 def test_missing_x_falls_back_to_point_number(scans: dict[str, ScanRecord]):
     scans["3"] = ScanRecord(data={"det": [1.0, 2.0]})
     fig = _plot(scans, ["1", "3"], x="m").build_figure()
-    assert (fig.layout.xaxis.title.text, list(_trace(fig, "3|det").x)) == (
-        POINT_NUMBER,
-        [1, 2],
-    )
-    assert "scan 3 missing 'm'" in fig.layout.title.text
+    assert (
+        fig.layout.xaxis.title.text,
+        list(_trace(fig, "3|det").x),
+        fig.layout.title.text,
+    ) == (POINT_NUMBER, [1, 2], f"Live Plot (scan 3 missing 'm'; using {POINT_NUMBER})")
 
 
 @pytest.mark.parametrize(
@@ -175,8 +182,10 @@ def test_y_channels(
     scans: dict[str, ScanRecord], y: Any, expected_uids: list[str], ylabel: str
 ):
     fig = _plot(scans, "1", y=y).build_figure()
-    assert [t.uid for t in _data_traces(fig)] == expected_uids
-    assert fig.layout.yaxis.title.text == ylabel
+    assert ([t.uid for t in _data_traces(fig)], fig.layout.yaxis.title.text) == (
+        expected_uids,
+        ylabel,
+    )
 
 
 def test_no_scans_gives_empty_figure():
@@ -187,7 +196,7 @@ def test_no_scans_gives_empty_figure():
 @pytest.mark.parametrize(
     "fits, expected_visible",
     [
-        pytest.param(None, {}, id="all_hidden"),
+        pytest.param(None, set(), id="all_hidden"),
         pytest.param(True, set(FitCurve), id="all_shown"),
         pytest.param("d1", {FitCurve.D1}, id="one_shown"),
     ],
@@ -218,13 +227,27 @@ def test_fit_trace_style(
     assert (fit.yaxis, fit.line.dash, fit.line.color) == (yaxis, dash, data.line.color)
 
 
-def test_derivative_axis(scans: dict[str, ScanRecord]):
+def test_derivative_axis_title(scans: dict[str, ScanRecord]):
     layout = _plot(scans, "1").build_figure().layout
-    assert (layout.yaxis2.title.text, layout.yaxis2.overlaying, layout.legend.x) == (
+    assert (layout.yaxis2.title.text, layout.yaxis2.overlaying) == (
         "d/d(m), d²/d(m)²",
         "y",
-        1.1,
     )
+
+
+@pytest.mark.parametrize(
+    "fits, expected",
+    [
+        pytest.param(None, (False, None), id="derivatives_hidden"),
+        pytest.param("gaussian", (False, None), id="gaussian_only"),
+        pytest.param("d2", (True, 1.1), id="derivative_shown"),
+    ],
+)
+def test_derivative_axis_shown_with_visible_derivative(
+    scans: dict[str, ScanRecord], fits: Any, expected: tuple
+):
+    layout = _plot(scans, "1", fits=fits).build_figure().layout
+    assert (layout.yaxis2.visible, layout.legend.x) == expected
 
 
 def test_no_derivative_axis_without_derivatives(scans: dict[str, ScanRecord]):
@@ -244,8 +267,10 @@ def test_fit_metrics_in_legend_title(scans: dict[str, ScanRecord]):
 
 def test_fits_hidden_on_other_x_with_hint(scans: dict[str, ScanRecord]):
     fig = _plot(scans, "1", x="mon").build_figure()
-    assert [t.uid for t in _traces(fig)] == ["1|det"]
-    assert fig.layout.title.text == "Live Plot (use plot(x='m') to show fits)"
+    assert ([t.uid for t in _traces(fig)], fig.layout.title.text) == (
+        ["1|det"],
+        "Live Plot (use plot(x='m') to show fits)",
+    )
 
 
 @pytest.mark.parametrize(
@@ -311,13 +336,13 @@ def test_2d_waiting_for_data():
 def test_2d_traces(grid_scans: dict[str, ScanRecord], mode: str, trace_type: type):
     fig = _plot(grid_scans, mode=mode, x="x", y=["y"], z="det").build_figure()
     (trace,) = _traces(fig)
-    assert isinstance(trace, trace_type)
     assert (
+        type(trace),
         fig.layout.title.text,
         fig.layout.xaxis.title.text,
         fig.layout.yaxis.title.text,
         trace.colorbar.title.text,
-    ) == ("Scan g (grid_scan): det", "x", "y", "det")
+    ) == (trace_type, "Scan g (grid_scan): det", "x", "y", "det")
 
 
 def test_2d_defaults_and_uirevision(grid_scans: dict[str, ScanRecord]):
@@ -335,17 +360,23 @@ def test_heatmap_uses_cell_edges(grid_scans: dict[str, ScanRecord]):
 
 
 @pytest.mark.parametrize("mode", ["grid", "contour"])
-def test_2d_log_colour_scale(grid_scans: dict[str, ScanRecord], mode: str):
-    grid_scans["g"].data["det"][0] = -1.0
+def test_2d_log_colour_bar_labels_powers_of_ten(
+    grid_scans: dict[str, ScanRecord], mode: str
+):
+    grid_scans["g"].data["det"] = [1.0, 10.0, -1.0, 100.0, 1.0, 10.0, 100.0, 1.0, 10.0]
     (trace,) = _traces(_plot(grid_scans, mode=mode, z="det", log=True).build_figure())
-    assert trace.colorbar.title.text == "log10(det)"
+    assert (
+        trace.colorbar.title.text,
+        list(trace.colorbar.tickvals),
+        list(trace.colorbar.ticktext),
+    ) == ("det", [0, 1, 2], ["10<sup>0</sup>", "10<sup>1</sup>", "10<sup>2</sup>"])
 
 
 def test_heatmap_log_values(grid_scans: dict[str, ScanRecord]):
     grid_scans["g"].data["det"] = [10.0, 100.0, -1.0] * 3
     (trace,) = _traces(_plot(grid_scans, mode="2d", z="det", log=True).build_figure())
-    assert [list(row) for row in trace.z][0][:2] == [1.0, 2.0]
-    assert trace.z[0][2] != trace.z[0][2]  # NaN
+    first_row = list(trace.z[0])
+    assert (first_row[:2], math.isnan(first_row[2])) == ([1.0, 2.0], True)
 
 
 @pytest.mark.parametrize(
@@ -371,8 +402,11 @@ def test_heatmap_log_values(grid_scans: dict[str, ScanRecord]):
 def test_2d_scatter_fallback(mode: str, data: dict[str, list[float]]):
     plot = _plot({"s": ScanRecord(data=data)}, mode=mode, x="x", y="y", z="z")
     (trace,) = _traces(plot.build_figure())
-    assert trace.type == "scatter"
-    assert (trace.mode, list(trace.marker.color)) == ("markers", data["z"])
+    assert (trace.type, trace.mode, list(trace.marker.color)) == (
+        "scatter",
+        "markers",
+        data["z"],
+    )
 
 
 def test_scatter_fallback_log_colours():
@@ -383,16 +417,36 @@ def test_scatter_fallback_log_colours():
 
 
 @pytest.mark.parametrize(
-    "cmap, expected, warned",
+    "cmap, expected",
+    [("plasma", "plasma"), ("viridis_r", "viridis_r"), ("nope", "viridis")],
+)
+def test_colour_scale(mock_secho: MagicMock, cmap: str, expected: str):
+    assert _plot({}, cmap=cmap).cmap == expected
+
+
+def test_unknown_colour_scale_warns(mock_secho: MagicMock):
+    _plot({}, cmap="nope")
+    mock_secho.assert_called_once_with(
+        "Unknown colour map 'nope', falling back to 'viridis'.", fg="yellow"
+    )
+
+
+@pytest.mark.parametrize(
+    "mode, y, warned",
     [
-        ("plasma", "plasma", False),
-        ("viridis_r", "viridis_r", False),
-        ("nope", "viridis", True),
+        ("2d", ["y", "det"], True),
+        ("contour", ["y", "det"], True),
+        ("2d", ["y"], False),
+        ("1d", ["y", "det"], False),
     ],
 )
-def test_colour_scale(mock_secho: MagicMock, cmap: str, expected: str, warned: bool):
-    assert _plot({}, cmap=cmap).cmap == expected
-    assert mock_secho.called is warned
+def test_2d_with_several_y_warns(
+    mock_secho: MagicMock, mode: str, y: list[str], warned: bool
+):
+    _plot({}, mode=mode, y=y)
+    assert mock_secho.call_args_list == (
+        [call("2D plots use one Y channel; using 'y'.", fg="yellow")] if warned else []
+    )
 
 
 def test_show_publishes_bundle_with_display_id(
@@ -400,8 +454,27 @@ def test_show_publishes_bundle_with_display_id(
 ):
     NotebookPlot(scans)
     (bundle,), kwargs = mock_display.call_args
-    assert kwargs == {"raw": True, "display_id": True}
-    assert bundle[PLOTLY_MIME]["layout"]["uirevision"] == "1D Line|m|2"
+    assert (kwargs, bundle[PLOTLY_MIME]["layout"]["uirevision"]) == (
+        {"raw": True, "display_id": True},
+        "1D Line|m|2",
+    )
+
+
+def test_data_arriving_during_show_is_drawn_on_next_update(
+    scans: dict[str, ScanRecord], mock_display: MagicMock
+):
+    plot = _plot(scans)
+    build_figure = plot.build_figure
+
+    def build_then_receive_point() -> go.Figure:
+        fig = build_figure()
+        scans["2"].data["det"].append(9.0)
+        return fig
+
+    with patch.object(plot, "build_figure", side_effect=build_then_receive_point):
+        plot.show()
+    plot.update_plot()
+    mock_display.return_value.update.assert_called_once()
 
 
 def test_figure_bundle(scans: dict[str, ScanRecord]):
@@ -451,8 +524,7 @@ def test_update_pushes_on_change(
     change(scans, plot)
     plot.update_plot()
     plot.update_plot()
-    handle.update.assert_called_once()
-    assert handle.update.call_args.kwargs == {"raw": True}
+    assert handle.update.call_args_list == [call(ANY, raw=True)]
 
 
 def test_follow_mode_switches_to_new_scan(
@@ -472,16 +544,89 @@ def test_closed_plot_not_updated(
     plot.close()
     scans["2"].data["det"].append(2.0)
     plot.update_plot()
-    handle.update.assert_not_called()
-    assert plot.is_open() is False
+    assert (plot.is_open(), handle.update.call_count) == (False, 0)
 
 
-def test_unshown_plot_not_updated(scans: dict[str, ScanRecord]):
+def test_unshown_plot_not_updated(
+    scans: dict[str, ScanRecord], mock_display: MagicMock
+):
     plot = _plot(scans)
+    scans["2"].data["det"].append(2.0)
     plot.update_plot()
+    assert (mock_display.call_count, mock_display.return_value.update.call_count) == (
+        0,
+        0,
+    )
+
+
+def test_flush_is_a_no_op(shown: tuple[NotebookPlot, MagicMock]):
+    plot, handle = shown
     plot.flush()
-    assert (plot.is_open(), plot._handle) == (True, None)
+    assert handle.mock_calls == []
 
 
-def test_mode_parsed(scans: dict[str, ScanRecord]):
-    assert _plot(scans, mode="contour").mode is PlotMode.CONTOUR_2D
+@pytest.mark.parametrize(
+    "fits, expected_on",
+    [
+        (None, set()),
+        (False, set()),
+        (True, set(FitCurve)),
+        ("gaussian", {FitCurve.GAUSSIAN}),
+        (["d1", "D2"], {FitCurve.D1, FitCurve.D2}),
+        (("Gaussian fit", "d/dx"), {FitCurve.GAUSSIAN, FitCurve.D1}),
+    ],
+)
+def test_parse_fits(fits: Any, expected_on: set[FitCurve]):
+    assert {k for k, on in parse_fits(fits).items() if on} == expected_on
+
+
+def test_parse_fits_unknown_raises():
+    with pytest.raises(ValueError, match="Unknown fit curve 'lorentz'"):
+        parse_fits(["gaussian", "lorentz"])
+
+
+@pytest.mark.parametrize(
+    "start, expected",
+    [
+        ({"plan_name": "step_scan"}, "Scan 7 (step_scan)"),
+        ({}, "Scan 7"),
+    ],
+)
+def test_scan_label(start: dict, expected: str):
+    assert scan_label("7", ScanRecord(meta=ScanMeta(start=start))) == expected
+
+
+@pytest.mark.parametrize(
+    "analyses, metas, expected",
+    [
+        pytest.param([{"det": _summary(x="t")}], [ScanMeta()], "t", id="fit_x"),
+        pytest.param(
+            [{"det": _summary(x="t")}, {"det": _summary(x="u")}],
+            [AXIS_META, AXIS_META],
+            "m",
+            id="conflicting_fits_use_scan_axis",
+        ),
+        pytest.param([{}], [AXIS_META], "m", id="scan_axis"),
+        pytest.param(
+            [{}, {}],
+            [AXIS_META, ScanMeta()],
+            "m",
+            id="axis_from_one_scan_present_in_all",
+        ),
+        pytest.param([{}], [ScanMeta()], POINT_NUMBER, id="point_number"),
+    ],
+)
+def test_default_x(analyses: list[dict], metas: list[ScanMeta], expected: str):
+    scans = {
+        str(i): ScanRecord(data={"m": [1], "det": [2]}, analysis=a, meta=m)
+        for i, (a, m) in enumerate(zip(analyses, metas, strict=True))
+    }
+    assert default_x(scans, list(scans), ["det"]) == expected
+
+
+def test_default_x_skips_axis_missing_from_a_scan():
+    scans = {
+        "1": ScanRecord(data={"m": [1]}, meta=AXIS_META),
+        "2": ScanRecord(data={"n": [1]}),
+    }
+    assert default_x(scans, ["1", "2"], []) == POINT_NUMBER

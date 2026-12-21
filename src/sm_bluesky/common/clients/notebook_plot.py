@@ -20,6 +20,8 @@ import plotly.graph_objects as go
 import plotly.io as pio
 from plotly.basedatatypes import BaseTraceType
 from plotly.colors import qualitative
+from scipy.interpolate import griddata
+from scipy.spatial import QhullError
 
 from sm_bluesky.common.math.rebinning import extract_xyz, grid_heatmap
 
@@ -31,24 +33,22 @@ from .plot_common import (
     active_fields,
     analysis_signature,
     contour_points,
-    default_x,
     default_y,
     derivative_axis_label,
     fit_curve_label,
     fit_curve_xy,
     fit_metrics,
+    fit_x_axes,
     format_ylabel,
     latest_scan,
     ordered_scans,
-    parse_fits,
     parse_mode,
     plan_lines,
     positive_range,
     resolve_2d_fields,
-    scan_label,
     title_notes,
 )
-from .scan_models import ScanRecord
+from .scan_models import POINT_NUMBER, ScanRecord
 
 __all__ = ["NotebookPlot", "figure_bundle"]
 
@@ -61,6 +61,51 @@ PALETTE = qualitative.Plotly
 FIT_DASH = {FitCurve.GAUSSIAN: "dash", FitCurve.D1: "dot", FitCurve.D2: "dashdot"}
 ALL_FITS = dict.fromkeys(FitCurve, True)
 FIT_X_HINT = "use plot(x='{x}') to show fits"
+_FIT_ALIASES = {"gaussian": FitCurve.GAUSSIAN, "d1": FitCurve.D1, "d2": FitCurve.D2}
+
+
+def parse_fits(fits: bool | str | Iterable[str] | None) -> dict[FitCurve, bool]:
+    """Which fit curves start visible: True for all, or names such as "d1"."""
+    if fits is None or isinstance(fits, bool):
+        return dict.fromkeys(FitCurve, bool(fits))
+    names = [fits] if isinstance(fits, str) else list(fits)
+    states = dict.fromkeys(FitCurve, False)
+    lookup = {**_FIT_ALIASES, **{str(k).lower(): k for k in FitCurve}}
+    for name in names:
+        kind = lookup.get(str(name).lower())
+        if kind is None:
+            options = ", ".join(repr(n) for n in lookup)
+            raise ValueError(f"Unknown fit curve {name!r}; choose from {options}.")
+        states[kind] = True
+    return states
+
+
+def scan_label(scan_id: Any, record: ScanRecord) -> str:
+    """Name a scan by its ID and, when known, the plan that produced it."""
+    plan_name = record.meta.start.get("plan_name")
+    return f"Scan {scan_id} ({plan_name})" if plan_name else f"Scan {scan_id}"
+
+
+def default_x(
+    scans_source: Mapping[Any, ScanRecord],
+    scan_ids: Sequence[Any],
+    y_fields: Iterable[str],
+) -> str:
+    """Pick X: the single fitted X, else a scan axis all scans have, else points.
+
+    Unlike the Matplotlib window (which starts on point number), the notebook
+    plot starts on the scanned motor so live scans are not redrawn against a
+    new X when their fits arrive.
+    """
+    fit_xs = fit_x_axes(scans_source, scan_ids, y_fields)
+    if len(fit_xs) == 1:
+        return next(iter(fit_xs))
+    records = [scans_source[s] for s in scan_ids]
+    for record in records:
+        for axis in record.meta.scan_axes:
+            if all(axis in r.data for r in records):
+                return axis
+    return POINT_NUMBER
 
 
 def figure_bundle(fig: go.Figure) -> dict[str, Any]:
@@ -81,11 +126,24 @@ def _valid_colourscale(cmap: str) -> str:
         go.Heatmap(colorscale=cmap)
     except ValueError:
         click.secho(
-            f"Unknown colormap '{cmap}', falling back to '{DEFAULT_CMAP}'.",
+            f"Unknown colour map '{cmap}', falling back to '{DEFAULT_CMAP}'.",
             fg="yellow",
         )
         return DEFAULT_CMAP
     return cmap
+
+
+def _colourbar(title: str, values: np.ndarray, log: bool) -> dict[str, Any]:
+    """Colour bar titled ``title``; log10 data gets ``10^n`` tick labels."""
+    colourbar: dict[str, Any] = {"title": {"text": title}}
+    if log:
+        finite = values[np.isfinite(values)]
+        exponents = list(
+            range(int(np.floor(finite.min())), int(np.ceil(finite.max())) + 1)
+        )
+        colourbar["tickvals"] = exponents
+        colourbar["ticktext"] = [f"10<sup>{n}</sup>" for n in exponents]
+    return colourbar
 
 
 def _log10_positive(values: Any) -> np.ndarray:
@@ -107,9 +165,10 @@ class NotebookPlot:
         Scan IDs to plot. ``None`` (default) follows the latest scan,
         switching to each new scan as it starts.
     x, y, z : optional
-        Channels to plot. In 1D mode ``y`` may be a list. Unset channels are
-        chosen as in the Matplotlib window: Y prefers fitted then detector
-        channels; X prefers the fitted X, then the scan axis, then point number.
+        Channels to plot. In 1D mode ``y`` may be a list; 2D modes use its
+        first entry. If unset, Y is chosen as in the Matplotlib window
+        (fitted, then detector channels) and X by :func:`default_x` (the
+        fitted X, then the scanned motor, then point number).
     mode : str | PlotMode, optional
         ``"1d"`` (default), ``"2d"``/``"grid"`` or ``"contour"``.
     log : bool, optional
@@ -142,11 +201,17 @@ class NotebookPlot:
         self.scans: list[Any] | None = self._resolve_scans(scans)
         self.mode: PlotMode = parse_mode(mode)
         self.x: str | None = x
-        self.y: list[str] | None = [y] if isinstance(y, str) else _opt_list(y)
+        self.y: list[str] | None = (
+            [y] if isinstance(y, str) else None if y is None else list(y)
+        )
         self.z: str | None = z
         self.log: bool = log
         self.fit_states: dict[FitCurve, bool] = parse_fits(fits)
         self.cmap: str = _valid_colourscale(cmap)
+        if self.mode is not PlotMode.LINE_1D and self.y and len(self.y) > 1:
+            click.secho(
+                f"2D plots use one Y channel; using '{self.y[0]}'.", fg="yellow"
+            )
         self._handle: Any | None = None
         self._signature: Any = None
         self._open = True
@@ -206,8 +271,8 @@ class NotebookPlot:
         """Display the plot as output of the current notebook cell."""
         from IPython.display import display
 
-        fig = self.build_figure()
         self._signature = self._current_signature()
+        fig = self.build_figure()
         self._handle = display(figure_bundle(fig), raw=True, display_id=True)
 
     def update_plot(self) -> None:
@@ -317,9 +382,13 @@ class NotebookPlot:
             },
         )
         if derivative_kinds:
+            # Defined whenever derivative traces exist so a legend click draws
+            # them on the right; hidden until a derivative starts visible.
+            axis_shown = any(self.fit_states[k] for k in derivative_kinds)
             deriv_fits = [s for _, s in plan.fitted if s.d1 or s.d2]
             fig.update_layout(
                 yaxis2={
+                    "visible": axis_shown,
                     "title_text": derivative_axis_label(
                         plan.x_choice, deriv_fits, derivative_kinds
                     ),
@@ -328,8 +397,9 @@ class NotebookPlot:
                     "showgrid": False,
                     "zeroline": False,
                 },
-                legend_x=1.1,
             )
+            if axis_shown:
+                fig.update_layout(legend_x=1.1)
         return fig
 
     def _build_2d(self) -> go.Figure:
@@ -353,27 +423,28 @@ class NotebookPlot:
             return fig
 
         log = self.log and positive_range(zs) is not None
-        colour_title = f"log10({z})" if log else str(z)
         if self.mode is PlotMode.GRID_2D:
-            trace = self._heatmap(xs, ys, zs, log, colour_title)
+            trace = self._heatmap(xs, ys, zs, log, str(z))
         else:
-            trace = self._contour(xs, ys, zs, log, colour_title)
+            trace = self._contour(xs, ys, zs, log, str(z))
         fig.add_trace(trace)
         fig.update_layout(title_text=f"{label}: {z}")
         return fig
 
     def _scatter(
-        self, xs: list[float], ys: list[float], zs: Any, colour_title: str
+        self, xs: list[float], ys: list[float], zs: list[float], log: bool, title: str
     ) -> go.Scatter:
+        """Scatter fallback for points that cannot be gridded or contoured."""
+        values = _log10_positive(zs) if log else np.asarray(zs, dtype=float)
         return go.Scatter(
             x=xs,
             y=ys,
             mode="markers",
             marker={
-                "color": list(zs),
+                "color": list(values),
                 "colorscale": self.cmap,
                 "showscale": True,
-                "colorbar": {"title": {"text": colour_title}},
+                "colorbar": _colourbar(title, values, log),
                 "size": 8,
             },
             showlegend=False,
@@ -383,18 +454,19 @@ class NotebookPlot:
         self, xs: list[float], ys: list[float], zs: list[float], log: bool, title: str
     ) -> BaseTraceType:
         """Gridded heatmap (cell edges from ``grid_heatmap``), else scatter."""
-        values = _log10_positive(zs) if log else zs
         heatmap = grid_heatmap(xs, ys, zs)
         if heatmap is None:
-            return self._scatter(xs, ys, values, title)
+            return self._scatter(xs, ys, zs, log, title)
         x_edges, y_edges, grid = heatmap
         z_grid = np.ma.filled(np.ma.asarray(grid, dtype=float), np.nan)
+        if log:
+            z_grid = _log10_positive(z_grid)
         return go.Heatmap(
             x=x_edges,
             y=y_edges,
-            z=_log10_positive(z_grid) if log else z_grid,
+            z=z_grid,
             colorscale=self.cmap,
-            colorbar={"title": {"text": title}},
+            colorbar=_colourbar(title, z_grid, log),
             hoverongaps=False,
         )
 
@@ -402,29 +474,24 @@ class NotebookPlot:
         self, xs: list[float], ys: list[float], zs: list[float], log: bool, title: str
     ) -> BaseTraceType:
         """Filled contour of linearly interpolated points, else scatter."""
-        values = _log10_positive(zs) if log else zs
         pts = contour_points(xs, ys, zs, positive_only=log)
         if pts is None:
-            return self._scatter(xs, ys, values, title)
+            return self._scatter(xs, ys, zs, log, title)
         cx, cy, cz = pts
+        gx = np.linspace(min(cx), max(cx), CONTOUR_GRID)
+        gy = np.linspace(min(cy), max(cy), CONTOUR_GRID)
         try:
-            from scipy.interpolate import griddata
-
-            gx = np.linspace(min(cx), max(cx), CONTOUR_GRID)
-            gy = np.linspace(min(cy), max(cy), CONTOUR_GRID)
             gz = griddata((cx, cy), cz, (gx[None, :], gy[:, None]), method="linear")
-        except Exception:
-            return self._scatter(xs, ys, values, title)
+        except (ValueError, QhullError):
+            return self._scatter(xs, ys, zs, log, title)
+        if log:
+            gz = _log10_positive(gz)
         return go.Contour(
             x=gx,
             y=gy,
-            z=_log10_positive(gz) if log else gz,
+            z=gz,
             colorscale=self.cmap,
             ncontours=CONTOUR_LEVELS,
             connectgaps=False,
-            colorbar={"title": {"text": title}},
+            colorbar=_colourbar(title, gz, log),
         )
-
-
-def _opt_list(values: Sequence[str] | None) -> list[str] | None:
-    return None if values is None else list(values)
