@@ -205,27 +205,6 @@ def test_callback_event_without_scan_id(
     ]
 
 
-def test_dead_plot_window_removed(session: BlueAPISession) -> None:
-    active_win = MagicMock()
-    active_win.fig.number = 1
-    dead_win = MagicMock()
-    dead_win.fig.number = 2
-    session._active_plot_windows = [active_win, dead_win]
-
-    with (
-        patch(
-            "sm_bluesky.common.clients.blueapi_session.InteractivePlotWindow"
-        ) as mock_win,
-        patch(
-            "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
-            side_effect=lambda num: num == 1,
-        ),
-    ):
-        session.plot("scan1")
-        assert len(session._active_plot_windows) == 2
-        mock_win.assert_called_once()
-
-
 def test_blueapi_session_scan_caching(
     mock_client_class: MagicMock, tmp_path: Path
 ) -> None:
@@ -313,9 +292,9 @@ def test_run_task_updates_and_flushes_plots_during_scan(
     session = BlueAPISession(config=ApplicationConfig())
 
     active_win = MagicMock()
-    active_win.fig.number = 1
+    active_win.is_open.return_value = True
     dead_win = MagicMock()
-    dead_win.fig.number = 2
+    dead_win.is_open.return_value = False
     session._active_plot_windows = [active_win, dead_win]
 
     monotonic_vals = iter([1.0, 1.2])
@@ -328,10 +307,6 @@ def test_run_task_updates_and_flushes_plots_during_scan(
             unblock_task.set()
 
     with (
-        patch(
-            "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
-            side_effect=lambda num: num == 1,
-        ),
         patch(
             "sm_bluesky.common.clients.blueapi_session.time.monotonic",
             side_effect=lambda: next(monotonic_vals, 2.5),
@@ -346,7 +321,7 @@ def test_run_task_updates_and_flushes_plots_during_scan(
     assert result == "task_done"
     assert session._active_plot_windows == [active_win]
     assert active_win.update_plot.call_count >= 2
-    assert active_win.fig.canvas.flush_events.call_count >= 3
+    assert active_win.flush.call_count >= 3
     dead_win.update_plot.assert_not_called()
 
 

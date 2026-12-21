@@ -154,20 +154,16 @@ def test_fit_scan_and_set_fit_axes_delegate_and_refresh_plots(
         meta=ScanMeta(start={"motors": ["m"]}),
     )
     win = MagicMock()
-    win.fig.number = 1
+    win.is_open.return_value = True
     session._active_plot_windows = [win]
 
     session.set_fit_axes(x="m", y="fluo")
-    with patch(
-        "sm_bluesky.common.clients.blueapi_session.plt.fignum_exists",
-        return_value=True,
-    ):
-        res = session.fit_scan("1")
+    res = session.fit_scan("1")
 
     assert (res.x, res.y) == ("m", "fluo")
     assert session.last_fit.y == "fluo"
     win.update_plot.assert_called_once()
-    win.fig.canvas.flush_events.assert_called_once()
+    win.flush.assert_called_once()
 
 
 def test_cache_restores_data_meta_and_analysis(

@@ -649,3 +649,15 @@ def test_manual_x_cleared_when_missing_from_active_scans(
     fit_window.on_scan_toggle("47")
     fit_window.on_scan_toggle("48")
     assert fit_window.widgets["radio_x"].value_selected == "temp"
+
+
+def test_close_marks_window_closed(window: InteractivePlotWindow):
+    assert window.is_open() is True
+    window.close()
+    assert window.is_open() is False
+
+
+def test_flush_processes_gui_events(window: InteractivePlotWindow):
+    with patch.object(window.fig.canvas, "flush_events") as flush_events:
+        window.flush()
+    flush_events.assert_called_once()
