@@ -133,37 +133,81 @@ def test_resolve_2d_fields(fields: list[str], chosen: tuple, expected: tuple):
 GRID_DIMS = {"hints": {"dimensions": [[["y"], "primary"], [["x"], "primary"]]}}
 
 
+NO_PICKS = (None, None, None)
+
+
 @pytest.mark.parametrize(
-    "fields, start, expected",
+    "fields, start, picks, expected",
     [
-        pytest.param(["det", "x", "y"], GRID_DIMS, ("x", "y", "det"), id="hinted_dims"),
+        pytest.param(
+            ["det", "x", "y"], GRID_DIMS, NO_PICKS, ("x", "y", "det"), id="hinted_dims"
+        ),
         pytest.param(
             ["det", "x-user_readback", "y-user_readback"],
             {"motors": ["y", "x"]},
+            NO_PICKS,
             ("det", "x-user_readback", "y-user_readback"),
             id="motors_without_dimensions_positional",
         ),
         pytest.param(
             ["mon", "det", "x", "y"],
             {**GRID_DIMS, "detectors": ["det"]},
+            NO_PICKS,
             ("x", "y", "det"),
             id="z_prefers_detector",
         ),
         pytest.param(
             ["det", "x", "y"],
             {"hints": {"dimensions": [[["x"], "primary"]]}},
+            NO_PICKS,
             ("det", "x", "y"),
             id="one_axis_positional",
         ),
-        pytest.param(["det", "x", "y"], {}, ("det", "x", "y"), id="no_metadata"),
-        pytest.param(["x", "y"], GRID_DIMS, ("x", "y", "y"), id="no_z_left"),
+        pytest.param(
+            ["det", "x", "y"], {}, NO_PICKS, ("det", "x", "y"), id="no_metadata"
+        ),
+        pytest.param(["x", "y"], GRID_DIMS, NO_PICKS, ("x", "y", "y"), id="no_z_left"),
+        pytest.param(
+            ["det", "x", "y"],
+            GRID_DIMS,
+            ("y", None, None),
+            ("y", "x", "det"),
+            id="x_pick_takes_y_default",
+        ),
+        pytest.param(
+            ["det", "x", "y"],
+            GRID_DIMS,
+            (None, "x", None),
+            ("y", "x", "det"),
+            id="y_pick_takes_x_default",
+        ),
+        pytest.param(
+            ["det", "x", "y"],
+            GRID_DIMS,
+            (None, None, "x"),
+            ("y", "det", "x"),
+            id="z_pick_takes_x_default",
+        ),
+        pytest.param(
+            ["a", "b", "c"], {}, ("b", None, None), ("b", "a", "c"), id="positional_x"
+        ),
+        pytest.param(
+            ["a", "b", "c"], {}, (None, "a", None), ("b", "a", "c"), id="positional_y"
+        ),
+        pytest.param(
+            ["a", "b", "c"], {}, (None, None, "a"), ("b", "c", "a"), id="positional_z"
+        ),
     ],
 )
 def test_resolve_2d_fields_from_scan_metadata(
-    fields: list[str], start: dict, expected: tuple
+    fields: list[str],
+    start: dict,
+    picks: tuple[str | None, str | None, str | None],
+    expected: tuple,
 ):
     record = ScanRecord(data={f: [] for f in fields}, meta=ScanMeta(start=start))
-    assert resolve_2d_fields(fields, None, None, None, record) == expected
+    x, y, z = picks
+    assert resolve_2d_fields(fields, x, y, z, record) == expected
 
 
 @pytest.mark.parametrize(
@@ -330,26 +374,6 @@ def line_scans() -> dict[str, ScanRecord]:
 def test_plan_lines_falls_back_to_point_number(line_scans: dict[str, ScanRecord]):
     plan = plan_lines(line_scans, ["1", "2"], ["det"], "m", ALL_OFF)
     assert (plan.x_choice, plan.missing_x_scans) == (POINT_NUMBER, ["2"])
-
-
-@pytest.mark.parametrize(
-    "start, picks, expected",
-    [
-        pytest.param(GRID_DIMS, ("y", None, None), ("y", "x", "det"), id="x_takes_y"),
-        pytest.param(GRID_DIMS, (None, "x", None), ("y", "x", "det"), id="y_takes_x"),
-        pytest.param(GRID_DIMS, (None, None, "x"), ("y", "det", "x"), id="z_takes_x"),
-        pytest.param({}, ("b", None, None), ("b", "a", "c"), id="positional_x"),
-        pytest.param({}, (None, "a", None), ("b", "a", "c"), id="positional_y"),
-        pytest.param({}, (None, None, "a"), ("b", "c", "a"), id="positional_z"),
-    ],
-)
-def test_resolve_2d_fields_defaults_avoid_picks(
-    start: dict, picks: tuple[str | None, str | None, str | None], expected: tuple
-):
-    fields = ["det", "x", "y"] if start else ["a", "b", "c"]
-    record = ScanRecord(data={f: [] for f in fields}, meta=ScanMeta(start=start))
-    x, y, z = picks
-    assert resolve_2d_fields(fields, x, y, z, record) == expected
 
 
 def test_plan_lines_ignores_scans_without_data(line_scans: dict[str, ScanRecord]):
