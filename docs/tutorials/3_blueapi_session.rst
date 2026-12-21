@@ -195,7 +195,7 @@ The interactive plot window polls for new data in the background as a scan progr
 
 .. note::
 
-    ``plot()`` picks its plotting backend automatically: the Matplotlib window described above in a terminal, and an in-browser Plotly figure inside a Jupyter kernel (see `Using the Session in a Jupyter Notebook`_). Override it per call with ``plot(backend="matplotlib")`` or ``plot(backend="plotly")``, or for the whole session with ``session.plot_backend = "plotly"``. The Plotly backend only works in a Jupyter notebook: in a terminal or plain script ``plot(backend="plotly")`` prints a warning and draws nothing. In a notebook, ``backend="matplotlib"`` draws with whichever Matplotlib backend the notebook uses (a static image with the default inline backend).
+    ``plot()`` picks its plotting backend automatically: the Matplotlib window described above in a terminal, and an in-browser Plotly figure inside a Jupyter kernel (see `Using the Session in a Jupyter Notebook`_). Override it per call with ``plot(backend="matplotlib")`` or ``plot(backend="plotly")``, or for the whole session with ``session.plot_backend = "plotly"``. The Plotly backend only works in a Jupyter notebook: in a terminal or plain script ``plot(backend="plotly")`` prints an error and draws nothing. In a notebook, ``backend="matplotlib"`` draws with whichever Matplotlib backend the notebook uses (a static image with the default inline backend).
 
 Using the Session in a Jupyter Notebook
 ---------------------------------------
@@ -259,7 +259,7 @@ The keyword arguments are:
 
 * ``scans``: one scan ID or a list of them. By default only the latest scan is shown and the plot follows new scans as they start. ``plot("12")`` is the same as ``plot(scans=["12"])``.
 * ``x``, ``y``: the X channel and one or more Y channels for **1D** plots. By default Y is a fitted or detector channel, and X is the axis the fit used, otherwise the scanned motor, otherwise ``Point number``. If a scan lacks the chosen X, ``Point number`` is used and the title says so.
-* ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes).
+* ``z``: the colour channel for **2D** plots (``x`` and a single ``y`` then choose the two axes). By default X is the fast scanned axis, Y the next slower one, and Z a fitted or detector channel.
 * ``mode``: ``"1d"`` (default), ``"2d"`` (alias ``"grid"``; a rebinned heatmap) or ``"contour"`` (filled contours). 2D plots show the most recent of the selected scans and fall back to a scatter plot when the points do not form a grid or cannot be contoured.
 * ``log``: logarithmic Y axis in 1D, or logarithmic colour scale (``log10`` of positive values) in 2D.
 * ``fits``: fit curves shown at first: ``True`` for all, or any of ``"gaussian"``, ``"d1"``, ``"d2"``. Fits that are not listed are still added to the legend, hidden, so one click shows them. Fits are only drawn against the X they were fitted on; derivatives use a second Y axis on the right (its scale is shown when a derivative is requested with ``fits``), and the legend title lists the fitted parameters.

@@ -268,7 +268,7 @@ class BlueAPISession:
             ``"auto"``, ``"plotly"`` or ``"matplotlib"``; defaults to
             ``self.plot_backend`` (``"auto"``: Plotly inside a Jupyter kernel,
             Matplotlib otherwise). Plotly only works in a Jupyter notebook;
-            elsewhere ``plot()`` warns and draws nothing.
+            elsewhere ``plot()`` prints an error and draws nothing.
         keep_previous : bool, optional
             (Plotly) Keep earlier notebook plots refreshing. By default they
             stop updating when a new one is opened, so re-running a cell does

@@ -200,3 +200,46 @@ async def test_fast_scan_2d_snake_success(
     """Only 1 event per step as sim motor motor_done_move is set to True,
       so only 1 loop is ran"""
     assert_emitted(run_engine_documents, start=1, descriptor=1, event=num_step, stop=1)
+
+
+@pytest.mark.parametrize(
+    "md, expected_dimensions",
+    [
+        pytest.param(
+            None,
+            [(["sim_motor-x"], "primary"), (["sim_motor-y"], "primary")],
+            id="slow_axis_first",
+        ),
+        pytest.param(
+            {"hints": {"dimensions": [(["custom"], "primary")]}},
+            [(["custom"], "primary")],
+            id="caller_dimensions_kept",
+        ),
+    ],
+)
+async def test_fast_scan_grid_start_dimensions(
+    run_engine: RunEngine,
+    run_engine_documents: Mapping[str, list[dict]],
+    sim_motor: XYZStage,
+    det: SimPointDetector,
+    md: dict | None,
+    expected_dimensions: list,
+) -> None:
+    run_engine(fast_scan_grid([det], sim_motor.x, 0, 2, 2, sim_motor.y, -5, 5, md=md))
+    (start,) = run_engine_documents["start"]
+    assert [(list(f), s) for f, s in start["hints"]["dimensions"]] == (
+        expected_dimensions
+    )
+
+
+async def test_fast_scan_grid_dimension_fields_are_in_events(
+    run_engine: RunEngine,
+    run_engine_documents: Mapping[str, list[dict]],
+    sim_motor: XYZStage,
+    det: SimPointDetector,
+) -> None:
+    run_engine(fast_scan_grid([det], sim_motor.x, 0, 2, 2, sim_motor.y, -5, 5))
+    (start,) = run_engine_documents["start"]
+    event = run_engine_documents["event"][0]
+    dimension_fields = {f for fields, _ in start["hints"]["dimensions"] for f in fields}
+    assert dimension_fields - set(event["data"]) == set()

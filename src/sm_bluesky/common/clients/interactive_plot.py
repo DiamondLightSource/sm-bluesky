@@ -118,6 +118,9 @@ class InteractivePlotWindow:
         self.active_y_states: dict[str, bool] = {}
         self._auto_default_y: str | None = None
         self._manual_x: str | None = None
+        # 2D X, Y, Z picked with the radio buttons; None means automatic.
+        self._manual_2d: list[str | None] = [None, None, None]
+        self._last_seen_2d: tuple[Any, tuple[str, ...]] = (None, ())
         self.active_fit_states: dict[FitCurve, bool] = dict.fromkeys(FitCurve, False)
         self.last_seen_points: dict[Any, int] = {}
         self._last_seen_fields: list[str] = []
@@ -355,16 +358,23 @@ class InteractivePlotWindow:
         self.widgets["check_fit"].on_clicked(self.on_fit_toggle)
 
     def _resolve_2d_fields(self, fields: list[str]) -> None:
-        """Set default X, Y, and Z fields for 2D plotting if unset or invalid."""
+        """Choose X, Y and Z: manual picks if present, else scan defaults.
+
+        Keeps the current choice while the scan has no data yet.
+        """
+        if not fields:
+            return
         s_id = self.get_2d_scan()
         record = self.scans_source[s_id] if s_id is not None else None
+        manual_x, manual_y, manual_z = self._manual_2d
         self.x_field, self.y_field, self.z_field = resolve_2d_fields(
-            fields, self.x_field, self.y_field, self.z_field, record
+            fields, manual_x, manual_y, manual_z, record
         )
 
     def _build_controls_2d(self) -> None:
         """Build X, Y, and Z radio buttons for 2D plotting modes."""
         fields = self.get_2d_fields()
+        self._last_seen_2d = (self.get_2d_scan(), tuple(fields))
         self._resolve_2d_fields(fields)
         options = fields or [NO_FIELDS]
 
@@ -413,19 +423,19 @@ class InteractivePlotWindow:
             if self.mode == PlotMode.LINE_1D:
                 self._manual_x = label
             else:
-                self.x_field = label
+                self.x_field = self._manual_2d[0] = label
         self.draw_plot()
 
     def on_y_change(self, label: str | None) -> None:
         """Handle Y-axis field selection changes in 2D mode and redraw."""
         if label not in (None, NO_FIELDS):
-            self.y_field = label
+            self.y_field = self._manual_2d[1] = label
         self.draw_plot()
 
     def on_z_change(self, label: str | None) -> None:
         """Handle Z-axis field selection changes in 2D mode and redraw."""
         if label not in (None, NO_FIELDS):
-            self.z_field = label
+            self.z_field = self._manual_2d[2] = label
         self.draw_plot()
 
     def on_y_toggle(self, label: str | None) -> None:
@@ -696,7 +706,16 @@ class InteractivePlotWindow:
         analysis_changed = current_analysis != self._last_seen_analysis
         self._last_seen_analysis = current_analysis
 
-        needs_redraw = added or fields_changed or analysis_changed
+        scan_2d_changed = (
+            self.mode != PlotMode.LINE_1D
+            and (
+                self.get_2d_scan(),
+                tuple(self.get_2d_fields()),
+            )
+            != self._last_seen_2d
+        )
+
+        needs_redraw = added or fields_changed or analysis_changed or scan_2d_changed
         for s_id in self.active_scans:
             n_pts = n_points(self.scans_source[s_id].data)
             if self.last_seen_points.get(s_id, 0) != n_pts:
@@ -717,7 +736,7 @@ class InteractivePlotWindow:
                 self._auto_default_y = None
                 auto_y_changed = True
 
-        if added or fields_changed or auto_y_changed:
+        if added or fields_changed or auto_y_changed or scan_2d_changed:
             self.build_ui()
 
         if analysis_changed:

@@ -201,7 +201,7 @@ def test_refresh_plots(session: BlueAPISession, update_data: bool, n_updates: in
     "session_backend, backend",
     [("auto", "plotly"), ("plotly", None), ("plotly", "PLOTLY")],
 )
-def test_plotly_outside_notebook_warns_and_draws_nothing(
+def test_plotly_outside_notebook_errors_and_draws_nothing(
     session: BlueAPISession,
     windows: dict[PlotBackend, MagicMock],
     mock_secho: MagicMock,

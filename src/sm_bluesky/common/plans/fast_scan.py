@@ -121,6 +121,12 @@ def fast_scan_grid(
         md = {}
     md = add_extra_names_to_meta(md, "detectors", [det.name for det in dets])
     md = add_extra_names_to_meta(md, "motors", [scan_motor.name, step_motor.name])
+    # Slowest axis first, as bluesky's grid_scan writes it; "motors" keeps
+    # its existing (fast, slow) order. A Motor's readback is named after it.
+    md.setdefault("hints", {}).setdefault(
+        "dimensions",
+        [([step_motor.name], "primary"), ([scan_motor.name], "primary")],
+    )
 
     @bpp.stage_decorator(dets)
     @bpp.run_decorator(md=md)
