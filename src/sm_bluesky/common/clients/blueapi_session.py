@@ -267,7 +267,8 @@ class BlueAPISession:
         backend : str | PlotBackend | None, optional
             ``"auto"``, ``"plotly"`` or ``"matplotlib"``; defaults to
             ``self.plot_backend`` (``"auto"``: Plotly inside a Jupyter kernel,
-            Matplotlib otherwise).
+            Matplotlib otherwise). Plotly only works in a Jupyter notebook;
+            elsewhere ``plot()`` warns and draws nothing.
         keep_previous : bool, optional
             (Plotly) Keep earlier notebook plots refreshing. By default they
             stop updating when a new one is opened, so re-running a cell does
@@ -275,6 +276,13 @@ class BlueAPISession:
         """
         self._prune_plots()
         chosen = resolve_backend(backend or self.plot_backend)
+        if chosen is PlotBackend.PLOTLY and not in_jupyter_kernel():
+            click.secho(
+                "The Plotly backend needs a Jupyter notebook; use "
+                "backend='matplotlib'.",
+                fg="red",
+            )
+            return
         if chosen is PlotBackend.PLOTLY:
             try:
                 from .notebook_plot import NotebookPlot

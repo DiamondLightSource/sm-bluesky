@@ -207,6 +207,16 @@ def test_y_channels(
     ) == (expected_uids, ylabel, title)
 
 
+@pytest.mark.parametrize(
+    "x, y",
+    [(None, None), ("m", "det"), ("missing", ["absent"])],
+)
+def test_waiting_for_first_point(x: str | None, y: Any):
+    source = {"1": ScanRecord(meta=STEP_META)}
+    fig = _plot(source, x=x, y=y).build_figure()
+    assert fig.layout.title.text == "Scan 1 (step_scan): waiting for data"
+
+
 def test_no_scans_gives_empty_figure():
     fig = _plot({}).build_figure()
     assert (len(_traces(fig)), fig.layout.title.text) == (0, "Live Plot")
@@ -401,6 +411,25 @@ def test_2d_waiting_for_data_notes_substituted_channel():
     record = ScanRecord(data={"x": [], "y": [], "z": []})
     fig = _plot({"g": record}, mode="2d", z="zz").build_figure()
     assert fig.layout.title.text == "Scan g: waiting for data (no 'zz'; showing 'z')"
+
+
+@pytest.mark.parametrize("mode", ["grid", "contour"])
+def test_2d_defaults_follow_scan_axes_with_detector_first(mode: str):
+    record = ScanRecord(
+        data={"det": list(GRID_Z), "x": list(GRID_X), "y": list(GRID_Y)},
+        meta=ScanMeta(
+            start={
+                "plan_name": "grid_scan",
+                "hints": {"dimensions": [[["y"], "primary"], [["x"], "primary"]]},
+            }
+        ),
+    )
+    fig = _plot({"g": record}, mode=mode).build_figure()
+    assert (
+        fig.layout.xaxis.title.text,
+        fig.layout.yaxis.title.text,
+        fig.layout.title.text,
+    ) == ("x", "y", "Scan g (grid_scan): det")
 
 
 def test_2d_defaults_and_uirevision(grid_scans: dict[str, ScanRecord]):

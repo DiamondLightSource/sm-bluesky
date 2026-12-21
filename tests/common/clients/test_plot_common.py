@@ -130,6 +130,42 @@ def test_resolve_2d_fields(fields: list[str], chosen: tuple, expected: tuple):
     assert resolve_2d_fields(fields, *chosen) == expected
 
 
+GRID_DIMS = {"hints": {"dimensions": [[["y"], "primary"], [["x"], "primary"]]}}
+
+
+@pytest.mark.parametrize(
+    "fields, start, expected",
+    [
+        pytest.param(["det", "x", "y"], GRID_DIMS, ("x", "y", "det"), id="hinted_dims"),
+        pytest.param(
+            ["det", "x-user_readback", "y-user_readback"],
+            {"motors": ["y", "x"]},
+            ("x-user_readback", "y-user_readback", "det"),
+            id="motor_fields",
+        ),
+        pytest.param(
+            ["mon", "det", "x", "y"],
+            {**GRID_DIMS, "detectors": ["det"]},
+            ("x", "y", "det"),
+            id="z_prefers_detector",
+        ),
+        pytest.param(
+            ["det", "x", "y"],
+            {"hints": {"dimensions": [[["x"], "primary"]]}},
+            ("det", "x", "y"),
+            id="one_axis_positional",
+        ),
+        pytest.param(["det", "x", "y"], {}, ("det", "x", "y"), id="no_metadata"),
+        pytest.param(["x", "y"], GRID_DIMS, ("x", "y", "y"), id="no_z_left"),
+    ],
+)
+def test_resolve_2d_fields_from_scan_metadata(
+    fields: list[str], start: dict, expected: tuple
+):
+    record = ScanRecord(data={f: [] for f in fields}, meta=ScanMeta(start=start))
+    assert resolve_2d_fields(fields, None, None, None, record) == expected
+
+
 @pytest.mark.parametrize(
     "kind, log_df, expected",
     [
@@ -294,6 +330,12 @@ def line_scans() -> dict[str, ScanRecord]:
 def test_plan_lines_falls_back_to_point_number(line_scans: dict[str, ScanRecord]):
     plan = plan_lines(line_scans, ["1", "2"], ["det"], "m", ALL_OFF)
     assert (plan.x_choice, plan.missing_x_scans) == (POINT_NUMBER, ["2"])
+
+
+def test_plan_lines_ignores_scans_without_data(line_scans: dict[str, ScanRecord]):
+    line_scans["3"] = ScanRecord()
+    plan = plan_lines(line_scans, ["1", "3"], ["det"], "m", ALL_OFF)
+    assert (plan.x_choice, plan.missing_x_scans) == ("m", [])
 
 
 def test_plan_lines_truncates_to_shortest(line_scans: dict[str, ScanRecord]):

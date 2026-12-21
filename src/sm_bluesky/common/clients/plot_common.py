@@ -173,22 +173,58 @@ def fit_x_axes(
     return xs
 
 
+def scan_axis_fields(record: ScanRecord) -> list[str]:
+    """One data field per scanned axis, slow axis first (bluesky order).
+
+    Uses the start document's primary dimensions, else one group per entry
+    in ``motors``; each group contributes its first field present in data.
+    """
+    meta = record.meta
+    groups = meta.primary_dimensions or [
+        [
+            *(a for a in meta.scan_axes if a == motor or a.startswith(f"{motor}-")),
+            *(f for f in record.data if f.startswith(f"{motor}-")),
+        ]
+        for motor in map(str, meta.start.get("motors", []))
+    ]
+    return [
+        next(f for f in group if f in record.data)
+        for group in groups
+        if any(f in record.data for f in group)
+    ]
+
+
 def resolve_2d_fields(
     fields: Sequence[str],
     x_field: str | None,
     y_field: str | None,
     z_field: str | None,
+    record: ScanRecord | None = None,
 ) -> tuple[str | None, str | None, str | None]:
-    """Keep valid X, Y and Z choices; replace unset or invalid ones by defaults."""
+    """Keep valid X, Y and Z choices; replace unset or invalid ones by defaults.
+
+    With a ``record`` that has at least two scanned axes in its data, X is the
+    fast (last) axis and Y the next slower one, and Z is chosen like the 1D
+    default Y. Otherwise the defaults are the first, second and third fields.
+    """
     if not fields:
         return None, None, None
 
     candidates = [f for f in fields if f != POINT_NUMBER] or list(fields)
-    defaults = (
-        candidates[0],
-        candidates[1] if len(candidates) > 1 else candidates[0],
-        candidates[2] if len(candidates) > 2 else candidates[-1],
-    )
+    axes = scan_axis_fields(record) if record is not None else []
+    if len(axes) >= 2:
+        default_xy = (axes[-1], axes[-2])
+    else:
+        default_xy = (
+            candidates[0],
+            candidates[1] if len(candidates) > 1 else candidates[0],
+        )
+    z_options = [f for f in candidates if f not in default_xy]
+    if record is not None and z_options:
+        default_z = default_y({0: record}, [0], z_options)
+    else:
+        default_z = candidates[2] if len(candidates) > 2 else candidates[-1]
+    defaults = (*default_xy, default_z)
     chosen = (x_field, y_field, z_field)
     x, y, z = (c if c in fields else d for c, d in zip(chosen, defaults, strict=True))
     return x, y, z
@@ -261,7 +297,9 @@ def plan_lines(
     plan = LinePlan(selected_x=selected_x, x_choice=selected_x)
     if selected_x != POINT_NUMBER:
         plan.missing_x_scans = [
-            str(s) for s in ids if selected_x not in scans_source[s].data
+            str(s)
+            for s in ids
+            if scans_source[s].data and selected_x not in scans_source[s].data
         ]
         if plan.missing_x_scans:
             plan.x_choice = POINT_NUMBER

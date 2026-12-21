@@ -35,6 +35,12 @@ def session(mock_secho: MagicMock) -> BlueAPISession:
     return session
 
 
+@pytest.fixture(autouse=True)
+def in_kernel() -> Iterator[MagicMock]:
+    with patch(IN_KERNEL, return_value=True) as mock:
+        yield mock
+
+
 @pytest.fixture
 def windows() -> Iterator[dict[PlotBackend, MagicMock]]:
     with patch(MPL_WINDOW) as mpl, patch(NOTEBOOK_PLOT) as notebook:
@@ -46,10 +52,10 @@ def windows() -> Iterator[dict[PlotBackend, MagicMock]]:
     [
         ("auto", None, True, PlotBackend.PLOTLY),
         ("auto", None, False, PlotBackend.MATPLOTLIB),
-        ("plotly", None, False, PlotBackend.PLOTLY),
+        ("plotly", None, True, PlotBackend.PLOTLY),
         ("matplotlib", None, True, PlotBackend.MATPLOTLIB),
         ("auto", "matplotlib", True, PlotBackend.MATPLOTLIB),
-        ("matplotlib", "plotly", False, PlotBackend.PLOTLY),
+        ("matplotlib", "plotly", True, PlotBackend.PLOTLY),
     ],
 )
 def test_plot_backend_selection(
@@ -189,6 +195,38 @@ def test_refresh_plots(session: BlueAPISession, update_data: bool, n_updates: in
     session._active_plot_windows = [win]
     session._refresh_plots(update_data=update_data)
     assert (win.update_plot.call_count, win.flush.call_count) == (n_updates, 1)
+
+
+@pytest.mark.parametrize(
+    "session_backend, backend",
+    [("auto", "plotly"), ("plotly", None), ("plotly", "PLOTLY")],
+)
+def test_plotly_outside_notebook_warns_and_draws_nothing(
+    session: BlueAPISession,
+    windows: dict[PlotBackend, MagicMock],
+    mock_secho: MagicMock,
+    in_kernel: MagicMock,
+    session_backend: str,
+    backend: str | None,
+):
+    in_kernel.return_value = False
+    session.plot_backend = session_backend
+    session.plot(backend=backend)
+    assert (
+        mock_secho.call_args_list,
+        [w.call_count for w in windows.values()],
+        session._active_plot_windows,
+    ) == (
+        [
+            call(
+                "The Plotly backend needs a Jupyter notebook; use "
+                "backend='matplotlib'.",
+                fg="red",
+            )
+        ],
+        [0, 0],
+        [],
+    )
 
 
 def test_plotly_scan_id_ignored_when_scans_given(

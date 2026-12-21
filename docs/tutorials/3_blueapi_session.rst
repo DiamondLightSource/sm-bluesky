@@ -195,7 +195,7 @@ The interactive plot window polls for new data in the background as a scan progr
 
 .. note::
 
-    ``plot()`` picks its plotting backend automatically: the Matplotlib window described above in a terminal, and an in-browser Plotly figure inside a Jupyter kernel (see `Using the Session in a Jupyter Notebook`_). Override it per call with ``plot(backend="matplotlib")`` or ``plot(backend="plotly")``, or for the whole session with ``session.plot_backend = "plotly"``.
+    ``plot()`` picks its plotting backend automatically: the Matplotlib window described above in a terminal, and an in-browser Plotly figure inside a Jupyter kernel (see `Using the Session in a Jupyter Notebook`_). Override it per call with ``plot(backend="matplotlib")`` or ``plot(backend="plotly")``, or for the whole session with ``session.plot_backend = "plotly"``. The Plotly backend only works in a Jupyter notebook: in a terminal or plain script ``plot(backend="plotly")`` prints a warning and draws nothing. In a notebook, ``backend="matplotlib"`` draws with whichever Matplotlib backend the notebook uses (a static image with the default inline backend).
 
 Using the Session in a Jupyter Notebook
 ---------------------------------------

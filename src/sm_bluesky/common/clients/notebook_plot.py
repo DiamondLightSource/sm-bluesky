@@ -389,14 +389,15 @@ class NotebookPlot:
             html.escape(line).replace("\n  ", "<br>&nbsp;&nbsp;")
             for line in fit_metrics(plan.fitted, ALL_FITS)
         ]
+        if ids and not any(source[s].data for s in ids):
+            labels = ", ".join(scan_label(s, source[s]) for s in ids)
+            title = f"{labels}: waiting for data"
+        else:
+            title = "Live Plot" + title_notes(shown_notes, FIT_X_HINT)
+            if self.y and not plan.series:
+                title += f" (no data for {', '.join(map(repr, self.y))})"
         fig.update_layout(
-            title_text="Live Plot"
-            + title_notes(shown_notes, FIT_X_HINT)
-            + (
-                f" (no data for {', '.join(map(repr, self.y))})"
-                if self.y and not plan.series
-                else ""
-            ),
+            title_text=title,
             xaxis_title_text=plan.x_choice,
             yaxis_title_text=format_ylabel(plan.y_labels),
             yaxis_type="log" if plan.has_positive else "linear",
@@ -437,7 +438,7 @@ class NotebookPlot:
 
         record = self.scans_source[s_id]
         requested = (self.x, self.y[0] if self.y else None, self.z)
-        x, y, z = resolve_2d_fields(list(record.data), *requested)
+        x, y, z = resolve_2d_fields(list(record.data), *requested, record)
         swaps = "".join(
             f" (no '{asked}'; showing '{shown}')"
             for asked, shown in zip(requested, (x, y, z), strict=True)

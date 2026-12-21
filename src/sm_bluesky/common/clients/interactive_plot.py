@@ -356,8 +356,10 @@ class InteractivePlotWindow:
 
     def _resolve_2d_fields(self, fields: list[str]) -> None:
         """Set default X, Y, and Z fields for 2D plotting if unset or invalid."""
+        s_id = self.get_2d_scan()
+        record = self.scans_source[s_id] if s_id is not None else None
         self.x_field, self.y_field, self.z_field = resolve_2d_fields(
-            fields, self.x_field, self.y_field, self.z_field
+            fields, self.x_field, self.y_field, self.z_field, record
         )
 
     def _build_controls_2d(self) -> None:
