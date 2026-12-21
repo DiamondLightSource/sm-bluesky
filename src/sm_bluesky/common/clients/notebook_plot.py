@@ -146,6 +146,19 @@ def _colourbar(title: str, values: np.ndarray, log: bool) -> dict[str, Any]:
     return colourbar
 
 
+def _log_hover(title: str, raw: Any, log: bool) -> dict[str, Any]:
+    """Log colour scales plot log10(z); make hover show the real z instead."""
+    if not log:
+        return {}
+    label = html.escape(title)
+    return {
+        "customdata": raw,
+        "hovertemplate": (
+            f"x: %{{x}}<br>y: %{{y}}<br>{label}: %{{customdata:.4g}}<extra></extra>"
+        ),
+    }
+
+
 def _log10_positive(values: Any) -> np.ndarray:
     """log10 of positive values; NaN elsewhere (shown as gaps)."""
     arr = np.asarray(values, dtype=float)
@@ -316,7 +329,9 @@ class NotebookPlot:
         plan = plan_lines(source, ids, y_fields, selected_x, ALL_FITS, self.log)
 
         fig = go.Figure()
-        uirevision = "|".join([self.mode, plan.x_choice, *map(str, ids)])
+        uirevision = "|".join(
+            [self.mode, plan.x_choice, ",".join(y_fields), ",".join(map(str, ids))]
+        )
         self._base_layout(fig, uirevision)
         derivative_kinds: set[FitCurve] = set()
         for i, series in enumerate(plan.series):
@@ -448,6 +463,7 @@ class NotebookPlot:
                 "size": 8,
             },
             showlegend=False,
+            **_log_hover(title, list(zs), log),
         )
 
     def _heatmap(
@@ -458,9 +474,8 @@ class NotebookPlot:
         if heatmap is None:
             return self._scatter(xs, ys, zs, log, title)
         x_edges, y_edges, grid = heatmap
-        z_grid = np.ma.filled(np.ma.asarray(grid, dtype=float), np.nan)
-        if log:
-            z_grid = _log10_positive(z_grid)
+        raw = np.ma.filled(np.ma.asarray(grid, dtype=float), np.nan)
+        z_grid = _log10_positive(raw) if log else raw
         return go.Heatmap(
             x=x_edges,
             y=y_edges,
@@ -468,6 +483,7 @@ class NotebookPlot:
             colorscale=self.cmap,
             colorbar=_colourbar(title, z_grid, log),
             hoverongaps=False,
+            **_log_hover(title, raw, log),
         )
 
     def _contour(
@@ -484,14 +500,14 @@ class NotebookPlot:
             gz = griddata((cx, cy), cz, (gx[None, :], gy[:, None]), method="linear")
         except (ValueError, QhullError):
             return self._scatter(xs, ys, zs, log, title)
-        if log:
-            gz = _log10_positive(gz)
+        z_grid = _log10_positive(gz) if log else gz
         return go.Contour(
             x=gx,
             y=gy,
-            z=gz,
+            z=z_grid,
             colorscale=self.cmap,
             ncontours=CONTOUR_LEVELS,
             connectgaps=False,
-            colorbar=_colourbar(title, gz, log),
+            colorbar=_colourbar(title, z_grid, log),
+            **_log_hover(title, gz, log),
         )

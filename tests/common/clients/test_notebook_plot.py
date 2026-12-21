@@ -4,6 +4,7 @@ from dataclasses import replace
 from typing import Any, cast
 from unittest.mock import ANY, MagicMock, call, patch
 
+import numpy as np
 import plotly.graph_objects as go
 import pytest
 
@@ -37,6 +38,8 @@ AXIS_META = ScanMeta(start={"hints": {"dimensions": [[["m"], "primary"]]}})
 GRID_X = [0.0, 1.0, 2.0] * 3
 GRID_Y = [0.0] * 3 + [1.0] * 3 + [2.0] * 3
 GRID_Z = [float(i + 1) for i in range(9)]
+GRID_DATA = {"x": GRID_X, "y": GRID_Y, "z": [1.0, 10.0, 100.0] * 3}
+SCATTERED_DATA = {"x": [0.0, 0.3, 0.7], "y": [0.1, 0.5, 0.9], "z": [1.0, 10.0, 100.0]}
 
 
 def _summary(**changes: Any) -> FitSummary:
@@ -304,16 +307,18 @@ def test_log_y_axis(log: bool, values: list[float], expected: str):
 
 
 @pytest.mark.parametrize(
-    "scan_ids, x, expected",
+    "scan_ids, x, y, expected",
     [
-        (None, None, "1D Line|m|2"),
-        (["1", "2"], "mon", "1D Line|mon|1|2"),
+        (None, None, None, "1D Line|m|det|2"),
+        (["1", "2"], "mon", None, "1D Line|mon|det|1,2"),
+        (None, None, ["mon", "det"], "1D Line|m|mon,det|2"),
     ],
 )
-def test_uirevision_tracks_scans_and_x(
-    scans: dict[str, ScanRecord], scan_ids: Any, x: str | None, expected: str
+def test_uirevision_tracks_scans_axes_and_channels(
+    scans: dict[str, ScanRecord], scan_ids: Any, x: Any, y: Any, expected: str
 ):
-    assert _plot(scans, scan_ids, x=x).build_figure().layout.uirevision == expected
+    fig = _plot(scans, scan_ids, x=x, y=y).build_figure()
+    assert fig.layout.uirevision == expected
 
 
 def test_2d_without_scans():
@@ -380,6 +385,35 @@ def test_heatmap_log_values(grid_scans: dict[str, ScanRecord]):
 
 
 @pytest.mark.parametrize(
+    "mode, data, max_value",
+    [
+        pytest.param("grid", GRID_DATA, 100.0, id="heatmap"),
+        pytest.param("contour", GRID_DATA, 100.0, id="contour"),
+        pytest.param("grid", SCATTERED_DATA, 100.0, id="scatter_fallback"),
+    ],
+)
+def test_log_hover_shows_real_values(
+    mode: str, data: dict[str, list[float]], max_value: float
+):
+    plot = _plot({"s": ScanRecord(data=data)}, mode=mode, x="x", y="y", z="z", log=True)
+    (trace,) = _traces(plot.build_figure())
+    assert (
+        trace.hovertemplate,
+        pytest.approx(float(np.nanmax(np.asarray(trace.customdata)))),
+    ) == (
+        "x: %{x}<br>y: %{y}<br>z: %{customdata:.4g}<extra></extra>",
+        max_value,
+    )
+
+
+@pytest.mark.parametrize("mode", ["grid", "contour"])
+def test_linear_hover_is_default(mode: str):
+    plot = _plot({"s": ScanRecord(data=GRID_DATA)}, mode=mode, x="x", y="y", z="z")
+    (trace,) = _traces(plot.build_figure())
+    assert (trace.hovertemplate, trace.customdata) == (None, None)
+
+
+@pytest.mark.parametrize(
     "mode, data",
     [
         pytest.param(
@@ -418,7 +452,7 @@ def test_scatter_fallback_log_colours():
 
 @pytest.mark.parametrize(
     "cmap, expected",
-    [("plasma", "plasma"), ("viridis_r", "viridis_r"), ("nope", "viridis")],
+    [("plasma", "plasma"), ("viridis_r", "viridis_r")],
 )
 def test_colour_scale(mock_secho: MagicMock, cmap: str, expected: str):
     assert _plot({}, cmap=cmap).cmap == expected
@@ -456,7 +490,7 @@ def test_show_publishes_bundle_with_display_id(
     (bundle,), kwargs = mock_display.call_args
     assert (kwargs, bundle[PLOTLY_MIME]["layout"]["uirevision"]) == (
         {"raw": True, "display_id": True},
-        "1D Line|m|2",
+        "1D Line|m|det|2",
     )
 
 

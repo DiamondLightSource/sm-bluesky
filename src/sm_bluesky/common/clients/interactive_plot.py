@@ -17,8 +17,6 @@ from sm_bluesky.common.math.rebinning import (
 from .plot_common import (
     DEFAULT_CMAP,
     DERIVATIVES,
-    MAX_FIT_METRICS,
-    MAX_YLABEL_CHANNELS,
     FitCurve,
     PlotMode,
     active_fields,
@@ -43,8 +41,6 @@ from .scan_models import POINT_NUMBER, FitSummary, ScanRecord
 
 __all__ = [
     "DEFAULT_CMAP",
-    "MAX_FIT_METRICS",
-    "MAX_YLABEL_CHANNELS",
     "FitCurve",
     "InteractivePlotWindow",
     "PlotMode",

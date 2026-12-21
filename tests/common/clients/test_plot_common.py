@@ -145,17 +145,27 @@ def test_fit_curve_label(kind: FitCurve, log_df: bool, expected: str):
     assert fit_curve_label(kind, _summary(log_df=log_df)) == expected
 
 
-def test_fit_curve_xy_sorts_gaussian_by_x():
-    xs, ys = fit_curve_xy(FitCurve.GAUSSIAN, _summary(), [2, 0, 1, 9]) or ([], [])
-    assert (list(xs), list(ys)) == ([0.0, 1.0, 2.0], [1.0, 2.0, 3.0])
-
-
-def test_fit_curve_xy_keeps_derivative_order():
-    assert fit_curve_xy(FitCurve.D1, _summary(), [2, 0]) == ([2, 0], [0.5, 0.0])
-
-
-def test_fit_curve_xy_empty_curve():
-    assert fit_curve_xy(FitCurve.D2, _summary(d2=[]), [1, 2]) is None
+@pytest.mark.parametrize(
+    "kind, summary, x_vals, expected",
+    [
+        pytest.param(
+            FitCurve.GAUSSIAN,
+            _summary(),
+            [2, 0, 1, 9],
+            ([0.0, 1.0, 2.0], [1.0, 2.0, 3.0]),
+            id="gaussian_sorted_by_x",
+        ),
+        pytest.param(
+            FitCurve.D1, _summary(), [2, 0], ([2, 0], [0.5, 0.0]), id="derivative_order"
+        ),
+        pytest.param(FitCurve.D2, _summary(d2=[]), [1, 2], None, id="empty_curve"),
+    ],
+)
+def test_fit_curve_xy(
+    kind: FitCurve, summary: FitSummary, x_vals: list[float], expected: Any
+):
+    xy = fit_curve_xy(kind, summary, x_vals)
+    assert (None if xy is None else (list(xy[0]), list(xy[1]))) == expected
 
 
 @pytest.mark.parametrize(
@@ -362,8 +372,11 @@ def test_ordered_scans():
     assert ordered_scans(SCAN_IDS, {"5", "2"}) == ["2", "5"]
 
 
-def test_active_fields_and_analysis_signature(line_scans: dict[str, ScanRecord]):
-    assert (
-        active_fields(line_scans, ["1", "2"]),
-        analysis_signature(line_scans, ["2"]),
-    ) == (["det", "m", "t"], (("2", "det", line_scans["2"].analysis["det"]),))
+def test_active_fields(line_scans: dict[str, ScanRecord]):
+    assert active_fields(line_scans, ["1", "2"]) == ["det", "m", "t"]
+
+
+def test_analysis_signature(line_scans: dict[str, ScanRecord]):
+    assert analysis_signature(line_scans, ["2"]) == (
+        ("2", "det", line_scans["2"].analysis["det"]),
+    )

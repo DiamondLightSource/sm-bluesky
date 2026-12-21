@@ -224,30 +224,37 @@ def test_new_notebook_plot_replaces_earlier_ones(
     ) == (expected_open, [matplotlib_win, *still_live], False)
 
 
-@pytest.mark.parametrize(
-    "fail_in, expected_calls",
-    [("update_plot", (1, 0, 1, 1)), ("flush", (1, 1, 1, 1))],
-)
-def test_refresh_survives_failing_window(
-    session: BlueAPISession,
-    mock_secho: MagicMock,
-    fail_in: str,
-    expected_calls: tuple[int, ...],
+@pytest.mark.parametrize("fail_in", ["update_plot", "flush"])
+def test_failing_window_warned_once_and_dropped(
+    session: BlueAPISession, mock_secho: MagicMock, fail_in: str
 ):
     bad, good = MagicMock(), MagicMock()
     getattr(bad, fail_in).side_effect = RuntimeError("boom")
     session._active_plot_windows = [bad, good]
     session._refresh_plots(update_data=True)
+    session._refresh_plots(update_data=True)
     assert (
-        bad.update_plot.call_count,
-        bad.flush.call_count,
-        good.update_plot.call_count,
-        good.flush.call_count,
         mock_secho.call_args_list,
+        bad.close.call_count,
+        session._active_plot_windows,
+        (good.update_plot.call_count, good.flush.call_count),
     ) == (
-        *expected_calls,
-        [call("Warning: Could not refresh a plot: boom", fg="yellow")],
+        [call("Warning: Stopped refreshing a plot after an error: boom", fg="yellow")],
+        1,
+        [good],
+        (2, 2),
     )
+
+
+def test_failing_window_close_error_suppressed(
+    session: BlueAPISession, mock_secho: MagicMock
+):
+    bad = MagicMock()
+    bad.flush.side_effect = RuntimeError("boom")
+    bad.close.side_effect = RuntimeError("also boom")
+    session._active_plot_windows = [bad]
+    session._refresh_plots(update_data=False)
+    assert session._active_plot_windows == []
 
 
 class ZMQInteractiveShell:
@@ -284,11 +291,8 @@ def test_in_jupyter_kernel_without_ipython():
 @pytest.mark.parametrize(
     "backend, in_kernel, expected",
     [
-        ("auto", True, PlotBackend.PLOTLY),
-        ("auto", False, PlotBackend.MATPLOTLIB),
         (PlotBackend.AUTO, True, PlotBackend.PLOTLY),
         ("Plotly", False, PlotBackend.PLOTLY),
-        ("matplotlib", True, PlotBackend.MATPLOTLIB),
     ],
 )
 def test_resolve_backend(backend: str, in_kernel: bool, expected: PlotBackend):

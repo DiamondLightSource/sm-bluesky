@@ -3,6 +3,7 @@ import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
 from enum import StrEnum
 from functools import wraps
@@ -184,13 +185,20 @@ class BlueAPISession:
 
     def _refresh_plots(self, update_data: bool = True) -> None:
         self._prune_plots()
-        for win in self._active_plot_windows:
+        for win in list(self._active_plot_windows):
             try:
                 if update_data:
                     win.update_plot()
                 win.flush()
             except Exception as e:
-                click.secho(f"Warning: Could not refresh a plot: {e}", fg="yellow")
+                # Drop the window so the wait loop does not warn ~5 times a second.
+                self._active_plot_windows.remove(win)
+                click.secho(
+                    f"Warning: Stopped refreshing a plot after an error: {e}",
+                    fg="yellow",
+                )
+                with suppress(Exception):
+                    win.close()
 
     def _live_plot_during_task(self, func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
@@ -297,7 +305,11 @@ class BlueAPISession:
             )
             if not keep_previous:
                 for win in self._active_plot_windows:
-                    if type(win) is type(window):  # earlier notebook plots
+                    # Earlier notebook plots. Compared by type rather than
+                    # isinstance(win, NotebookPlot) because tests replace the
+                    # NotebookPlot class with a MagicMock, which isinstance
+                    # rejects.
+                    if type(win) is type(window):
                         win.close()
                 self._prune_plots()
         else:

@@ -57,7 +57,8 @@ Once the interactive IPython shell is running, you have access to:
 * ``show_plan()``: Prints a list of all plans available on the server.
 * ``show_devices()``: Prints a list of all devices available on the server.
 * ``scans``: A dictionary of ``ScanRecord`` with key ``scan_id``, each holding ``data`` (measurements), ``analysis`` (fit summaries keyed by Y channel), and ``meta`` (stores the run's ``start``, ``descriptors``, and ``stop`` documents, with ``scan_axes`` and ``detector_fields`` properties).
-* ``plot(scan_id=None, cmap="viridis")``: Opens an interactive visualisation window (see `Interactive Plotting`_).
+* ``plot(scan_id=None, cmap="viridis")``: Opens a live plot: an interactive Matplotlib window in a terminal (see `Interactive Plotting`_), or a Plotly figure in the cell output in a Jupyter notebook (see `Using the Session in a Jupyter Notebook`_).
+* ``close_plots()``: Stops all live plots refreshing (and closes Matplotlib windows).
 * ``run(script)``: Executes a Python script inside the active session namespace (a shortcut for ``%run -i <script>``).
 * ``fit_scan(scan_id=None, x=None, y=None, guess=None, log_df=None)``: Performs a 1D Gaussian fit, centre-of-mass (COM) calculation, and derivative on one channel of a scan, and stores the result in ``scans[scan_id].analysis``.
 * ``set_fit_axes(x=None, y=None, log_df=False)``: Sets preferred X and Y channel names (and optional log derivative flag) for ``fit_scan()`` for post-scan analysis.
