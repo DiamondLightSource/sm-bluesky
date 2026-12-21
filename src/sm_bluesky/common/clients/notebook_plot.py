@@ -237,7 +237,9 @@ class NotebookPlot:
         if scans is None:
             return None
         requested = (
-            list(scans) if isinstance(scans, list | tuple | set | range) else [scans]
+            [scans]
+            if isinstance(scans, str | bytes) or not isinstance(scans, Iterable)
+            else list(scans)
         )
         found, missing = [], []
         for s_id in requested:
@@ -434,15 +436,19 @@ class NotebookPlot:
             return fig
 
         record = self.scans_source[s_id]
-        x, y, z = resolve_2d_fields(
-            list(record.data), self.x, self.y[0] if self.y else None, self.z
+        requested = (self.x, self.y[0] if self.y else None, self.z)
+        x, y, z = resolve_2d_fields(list(record.data), *requested)
+        swaps = "".join(
+            f" (no '{asked}'; showing '{shown}')"
+            for asked, shown in zip(requested, (x, y, z), strict=True)
+            if asked is not None and shown is not None and asked != shown
         )
         self._base_layout(fig, "|".join(map(str, (self.mode, s_id, x, y, z))))
         fig.update_layout(xaxis_title_text=x or "", yaxis_title_text=y or "")
         label = scan_label(s_id, record)
         xs, ys, zs = extract_xyz(record.data, x, y, z)
         if not xs:
-            fig.update_layout(title_text=f"{label}: waiting for data")
+            fig.update_layout(title_text=f"{label}: waiting for data{swaps}")
             return fig
 
         log = self.log and positive_range(zs) is not None
@@ -451,7 +457,7 @@ class NotebookPlot:
         else:
             trace = self._contour(xs, ys, zs, log, str(z))
         fig.add_trace(trace)
-        fig.update_layout(title_text=f"{label}: {z}")
+        fig.update_layout(title_text=f"{label}: {z}{swaps}")
         return fig
 
     def _scatter(

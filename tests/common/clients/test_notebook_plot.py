@@ -125,6 +125,10 @@ def test_follows_latest_scan_by_default(scans: dict[str, ScanRecord]):
         pytest.param(1, ["1"], id="int_id_matches_str_key"),
         pytest.param(["2", "1"], ["1", "2"], id="scan_order"),
         pytest.param(("1",), ["1"], id="tuple"),
+        pytest.param({"1": None}.keys(), ["1"], id="dict_keys"),
+        pytest.param(np.array([2, 1]), ["1", "2"], id="ndarray"),
+        pytest.param(np.int64(2), ["2"], id="numpy_int"),
+        pytest.param((s for s in ["1", "2"]), ["1", "2"], id="generator"),
     ],
 )
 def test_explicit_scans(
@@ -360,6 +364,43 @@ def test_2d_traces(grid_scans: dict[str, ScanRecord], mode: str, trace_type: typ
         fig.layout.yaxis.title.text,
         trace.colorbar.title.text,
     ) == (trace_type, "Scan g (grid_scan): det", "x", "y", "det")
+
+
+@pytest.mark.parametrize(
+    "fields, expected_title",
+    [
+        pytest.param(
+            {"x": "xx"}, "Scan g (grid_scan): det (no 'xx'; showing 'x')", id="x"
+        ),
+        pytest.param(
+            {"y": ["yy"]}, "Scan g (grid_scan): det (no 'yy'; showing 'y')", id="y"
+        ),
+        pytest.param(
+            {"z": "dett"},
+            "Scan g (grid_scan): det (no 'dett'; showing 'det')",
+            id="z",
+        ),
+        pytest.param(
+            {"x": "xx", "z": "dett"},
+            "Scan g (grid_scan): det (no 'xx'; showing 'x') (no 'dett'; showing 'det')",
+            id="x_and_z",
+        ),
+        pytest.param(
+            {"x": "x", "y": "y", "z": "det"}, "Scan g (grid_scan): det", id="valid"
+        ),
+    ],
+)
+def test_2d_notes_substituted_channels(
+    grid_scans: dict[str, ScanRecord], fields: dict[str, Any], expected_title: str
+):
+    fig = _plot(grid_scans, mode="2d", **fields).build_figure()
+    assert fig.layout.title.text == expected_title
+
+
+def test_2d_waiting_for_data_notes_substituted_channel():
+    record = ScanRecord(data={"x": [], "y": [], "z": []})
+    fig = _plot({"g": record}, mode="2d", z="zz").build_figure()
+    assert fig.layout.title.text == "Scan g: waiting for data (no 'zz'; showing 'z')"
 
 
 def test_2d_defaults_and_uirevision(grid_scans: dict[str, ScanRecord]):
