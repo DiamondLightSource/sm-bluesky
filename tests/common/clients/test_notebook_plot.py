@@ -12,6 +12,7 @@ from sm_bluesky.common.clients.notebook_plot import (
     PLOT_CONFIG,
     PLOTLY_MIME,
     NotebookPlot,
+    _colourbar,
     default_x,
     figure_bundle,
     parse_fits,
@@ -173,22 +174,33 @@ def test_missing_x_falls_back_to_point_number(scans: dict[str, ScanRecord]):
 
 
 @pytest.mark.parametrize(
-    "y, expected_uids, ylabel",
+    "y, expected_uids, ylabel, title",
     [
-        pytest.param(None, ["1|det"], "det", id="default_y"),
-        pytest.param("mon", ["1|mon"], "mon", id="single"),
-        pytest.param(["det", "mon"], ["1|det", "1|mon"], "det, mon", id="multi"),
-        pytest.param(["absent"], [], "", id="absent"),
+        pytest.param(None, ["1|det"], "det", "Live Plot", id="default_y"),
+        pytest.param("mon", ["1|mon"], "mon", "Live Plot", id="single"),
+        pytest.param(
+            ["det", "mon"], ["1|det", "1|mon"], "det, mon", "Live Plot", id="multi"
+        ),
+        pytest.param(["dett"], [], "", "Live Plot (no data for 'dett')", id="absent"),
+        pytest.param(
+            ["a", "b"], [], "", "Live Plot (no data for 'a', 'b')", id="all_absent"
+        ),
+        pytest.param(["det", "a"], ["1|det"], "det", "Live Plot", id="one_absent"),
     ],
 )
 def test_y_channels(
-    scans: dict[str, ScanRecord], y: Any, expected_uids: list[str], ylabel: str
+    scans: dict[str, ScanRecord],
+    y: Any,
+    expected_uids: list[str],
+    ylabel: str,
+    title: str,
 ):
     fig = _plot(scans, "1", y=y).build_figure()
-    assert ([t.uid for t in _data_traces(fig)], fig.layout.yaxis.title.text) == (
-        expected_uids,
-        ylabel,
-    )
+    assert (
+        [t.uid for t in _data_traces(fig)],
+        fig.layout.yaxis.title.text,
+        fig.layout.title.text,
+    ) == (expected_uids, ylabel, title)
 
 
 def test_no_scans_gives_empty_figure():
@@ -403,6 +415,34 @@ def test_log_hover_shows_real_values(
     ) == (
         "x: %{x}<br>y: %{y}<br>z: %{customdata:.4g}<extra></extra>",
         max_value,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode, expected_type",
+    [
+        pytest.param("grid", "heatmap", id="heatmap_positive_overwritten"),
+        pytest.param("contour", "scatter", id="contour_single_positive"),
+    ],
+)
+def test_log_2d_without_finite_cells_builds(mode: str, expected_type: str):
+    data = {"x": [0, 0, 1, 1], "y": [0, 0, 0, 0], "z": [1, -1, -1, -1]}
+    plot = _plot({"s": ScanRecord(data=data)}, mode=mode, x="x", y="y", z="z", log=True)
+    (trace,) = _traces(plot.build_figure())
+    assert trace.type == expected_type
+
+
+@pytest.mark.parametrize(
+    "values, log, expected_ticks",
+    [
+        pytest.param([np.nan, np.nan], True, None, id="log_all_nan"),
+        pytest.param([0.2, 1.7], True, (0, 1, 2), id="log"),
+        pytest.param([0.2, 1.7], False, None, id="linear"),
+    ],
+)
+def test_colourbar_ticks(values: list[float], log: bool, expected_ticks: Any):
+    assert _colourbar("z", np.asarray(values), log).get("tickvals") == (
+        None if expected_ticks is None else list(expected_ticks)
     )
 
 

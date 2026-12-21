@@ -72,7 +72,7 @@ def test_plot_backend_selection(
     )
 
 
-@pytest.mark.parametrize("backend", list(PlotBackend)[1:])
+@pytest.mark.parametrize("backend", [PlotBackend.MATPLOTLIB, PlotBackend.PLOTLY])
 def test_plot_prunes_closed_windows(
     session: BlueAPISession,
     windows: dict[PlotBackend, MagicMock],

@@ -136,8 +136,10 @@ def _valid_colourscale(cmap: str) -> str:
 def _colourbar(title: str, values: np.ndarray, log: bool) -> dict[str, Any]:
     """Colour bar titled ``title``; log10 data gets ``10^n`` tick labels."""
     colourbar: dict[str, Any] = {"title": {"text": title}}
-    if log:
-        finite = values[np.isfinite(values)]
+    finite = values[np.isfinite(values)]
+    # A log grid can be all NaN: grid cells keep the last value written, so
+    # positive Z can be overwritten by non-positive Z.
+    if log and finite.size:
         exponents = list(
             range(int(np.floor(finite.min())), int(np.ceil(finite.max())) + 1)
         )
@@ -386,7 +388,13 @@ class NotebookPlot:
             for line in fit_metrics(plan.fitted, ALL_FITS)
         ]
         fig.update_layout(
-            title_text="Live Plot" + title_notes(shown_notes, FIT_X_HINT),
+            title_text="Live Plot"
+            + title_notes(shown_notes, FIT_X_HINT)
+            + (
+                f" (no data for {', '.join(map(repr, self.y))})"
+                if self.y and not plan.series
+                else ""
+            ),
             xaxis_title_text=plan.x_choice,
             yaxis_title_text=format_ylabel(plan.y_labels),
             yaxis_type="log" if plan.has_positive else "linear",
