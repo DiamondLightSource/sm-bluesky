@@ -3,6 +3,7 @@
         
         
         
+        
 
 .. automodule:: sm_bluesky.electron_analyser.plan_stubs.analyser_per_step
     :members:
@@ -18,6 +19,7 @@
     .. autosummary::
         :nosignatures:
     
+        BaseSequence[BaseRegion]
         close_shutter
         make_analyser_per_shot
         make_analyser_per_step
