@@ -1,25 +1,64 @@
 import json
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime
+from enum import StrEnum
 from functools import wraps
 from pathlib import Path
 from typing import Any
 
 import click
-import matplotlib.pyplot as plt
 from blueapi.client import BlueapiClient
 from blueapi.client.event_bus import AnyEvent
 from blueapi.config import ApplicationConfig
 from blueapi.core import DataEvent
 
-from .interactive_plot import DEFAULT_CMAP, InteractivePlotWindow
+from .plot_common import DEFAULT_CMAP, PlotMode, PlotWindow, parse_mode
 from .scan_analysis import FitResult, LastFit, ScanFitter
 from .scan_models import ScanMeta, ScanRecord
 
-__all__ = ["BlueAPISession", "FitResult", "LastFit"]
+__all__ = ["BlueAPISession", "FitResult", "LastFit", "PlotBackend"]
+
+
+class PlotBackend(StrEnum):
+    """Plotting libraries ``BlueAPISession.plot`` can draw with."""
+
+    AUTO = "auto"
+    MATPLOTLIB = "matplotlib"
+    PLOTLY = "plotly"
+
+
+def in_jupyter_kernel() -> bool:
+    """Return True when running inside a Jupyter (ZMQ) kernel, e.g. under JEG."""
+    try:
+        from IPython.core.getipython import get_ipython
+    except ImportError:
+        return False
+    shell = get_ipython()
+    return shell is not None and any(
+        cls.__name__ == "ZMQInteractiveShell" for cls in type(shell).__mro__
+    )
+
+
+def resolve_backend(backend: str | PlotBackend) -> PlotBackend:
+    """Turn a backend name into a concrete backend, detecting ``"auto"``.
+
+    ``"auto"`` picks Plotly inside a Jupyter kernel (where a desktop window
+    cannot open) and Matplotlib otherwise.
+    """
+    try:
+        choice = PlotBackend(str(backend).lower())
+    except ValueError:
+        options = ", ".join(repr(b.value) for b in PlotBackend)
+        raise ValueError(
+            f"Unknown plot backend {backend!r}; choose from {options}."
+        ) from None
+    if choice is PlotBackend.AUTO:
+        return PlotBackend.PLOTLY if in_jupyter_kernel() else PlotBackend.MATPLOTLIB
+    return choice
 
 
 class BlueAPISession:
@@ -29,7 +68,8 @@ class BlueAPISession:
         self.config: ApplicationConfig = config
         self.scans: dict[str, ScanRecord] = {}
         self.current_scan_id: Any | None = None
-        self._active_plot_windows: list[InteractivePlotWindow] = []
+        self._active_plot_windows: list[PlotWindow] = []
+        self.plot_backend: str | PlotBackend = PlotBackend.AUTO
         self.auto_analyse: bool = True
         self.fitter: ScanFitter = ScanFitter(self.scans)
         self.last_fit: LastFit = self.fitter.last_fit
@@ -130,6 +170,7 @@ class BlueAPISession:
                 "show_devices": self.print_devices,
                 "scans": self.scans,
                 "plot": self.plot,
+                "close_plots": self.close_plots,
                 "run": self.run,
                 "fit_scan": self.fit_scan,
                 "set_fit_axes": self.set_fit_axes,
@@ -137,16 +178,27 @@ class BlueAPISession:
             },
         )
 
-    def _refresh_plots(self, update_data: bool = True) -> None:
+    def _prune_plots(self) -> None:
         self._active_plot_windows = [
-            win
-            for win in self._active_plot_windows
-            if plt.fignum_exists(win.fig.number)
+            win for win in self._active_plot_windows if win.is_open()
         ]
-        for win in self._active_plot_windows:
-            if update_data:
-                win.update_plot()
-            win.fig.canvas.flush_events()
+
+    def _refresh_plots(self, update_data: bool = True) -> None:
+        self._prune_plots()
+        for win in list(self._active_plot_windows):
+            try:
+                if update_data:
+                    win.update_plot()
+                win.flush()
+            except Exception as e:
+                # Drop the window so the wait loop does not warn ~5 times a second.
+                self._active_plot_windows.remove(win)
+                click.secho(
+                    f"Warning: Stopped refreshing a plot after an error: {e}",
+                    fg="yellow",
+                )
+                with suppress(Exception):
+                    win.close()
 
     def _live_plot_during_task(self, func: Callable[..., Any]) -> Callable[..., Any]:
         @wraps(func)
@@ -169,16 +221,132 @@ class BlueAPISession:
 
         return wrapper
 
-    def plot(self, scan_id: Any | None = None, cmap: str = DEFAULT_CMAP) -> None:
-        """Open an interactive plot window for multiple scans and axes."""
-        self._active_plot_windows = [
-            win
-            for win in self._active_plot_windows
-            if plt.fignum_exists(win.fig.number)
-        ]
+    def plot(
+        self,
+        scan_id: Any | None = None,
+        cmap: str = DEFAULT_CMAP,
+        *,
+        scans: Any | Sequence[Any] | None = None,
+        x: str | None = None,
+        y: str | Sequence[str] | None = None,
+        z: str | None = None,
+        mode: str | PlotMode = PlotMode.LINE_1D,
+        log: bool = False,
+        fits: bool | str | Iterable[str] | None = None,
+        backend: str | PlotBackend | None = None,
+        keep_previous: bool = False,
+    ) -> None:
+        """Open a live plot of scan data that refreshes while plans run.
 
-        window = InteractivePlotWindow(self.scans, scan_id, cmap=cmap)
+        In a terminal this opens the interactive Matplotlib window, whose
+        controls choose scans and channels. In a Jupyter notebook (including
+        Jupyter Enterprise Gateway) it shows a Plotly figure in the cell
+        output: click legend entries to toggle traces and use the keyword
+        arguments below to choose what is plotted.
+
+        Parameters
+        ----------
+        scan_id : Any | None, optional
+            Scan to show first; defaults to the latest scan. With Plotly it
+            pins the plot to this scan (same as ``scans=[scan_id]``) instead
+            of following the latest scan.
+        cmap : str, optional
+            Colour map for 2D plots.
+        scans : Any | Sequence[Any] | None, optional
+            (Plotly) Scan IDs to plot. Default follows the latest scan.
+        x, y, z : optional
+            (Plotly) Channels to plot; ``y`` may be a list in 1D mode.
+        mode : str | PlotMode, optional
+            (Plotly) ``"1d"`` (default), ``"2d"``/``"grid"`` or ``"contour"``.
+        log : bool, optional
+            (Plotly) Log Y axis (1D) or colour scale (2D).
+        fits : bool | str | Iterable[str] | None, optional
+            (Plotly) Fit curves shown at first: ``True`` or names from
+            ``"gaussian"``, ``"d1"``, ``"d2"``. Others stay one legend
+            click away.
+        backend : str | PlotBackend | None, optional
+            ``"auto"``, ``"plotly"`` or ``"matplotlib"``; defaults to
+            ``self.plot_backend`` (``"auto"``: Plotly inside a Jupyter kernel,
+            Matplotlib otherwise). Plotly only works in a Jupyter notebook;
+            elsewhere ``plot()`` prints an error and draws nothing.
+        keep_previous : bool, optional
+            (Plotly) Keep earlier notebook plots refreshing. By default they
+            stop updating when a new one is opened, so re-running a cell does
+            not pile up live plots.
+        """
+        self._prune_plots()
+        chosen = resolve_backend(backend or self.plot_backend)
+        if chosen is PlotBackend.PLOTLY and not in_jupyter_kernel():
+            click.secho(
+                "The Plotly backend needs a Jupyter notebook; use "
+                "backend='matplotlib'.",
+                fg="red",
+            )
+            return
+        if chosen is PlotBackend.PLOTLY:
+            try:
+                from .notebook_plot import NotebookPlot
+            except ImportError as e:
+                raise ImportError(
+                    "Plotly is needed to plot in a notebook; install it with "
+                    "`pip install 'sm-bluesky[client]'` or pass "
+                    "backend='matplotlib'."
+                ) from e
+            if scan_id is not None:
+                if scans is None:
+                    scans = [scan_id]
+                else:
+                    click.secho(
+                        f"Ignoring scan_id={scan_id!r} because scans is given.",
+                        fg="yellow",
+                    )
+            window: PlotWindow = NotebookPlot(
+                self.scans,
+                scans,
+                x=x,
+                y=y,
+                z=z,
+                mode=mode,
+                log=log,
+                fits=fits,
+                cmap=cmap,
+            )
+            if not keep_previous:
+                for win in self._active_plot_windows:
+                    # Earlier notebook plots. Compared by type rather than
+                    # isinstance(win, NotebookPlot) because tests replace the
+                    # NotebookPlot class with a MagicMock, which isinstance
+                    # rejects.
+                    if type(win) is type(window):
+                        win.close()
+                self._prune_plots()
+        else:
+            from .interactive_plot import InteractivePlotWindow
+
+            options = {
+                "scans": scans is not None,
+                "x": x is not None,
+                "y": y is not None,
+                "z": z is not None,
+                "mode": parse_mode(mode) is not PlotMode.LINE_1D,
+                "log": log,
+                "fits": fits is not None,
+                "keep_previous": keep_previous,
+            }
+            if ignored := [name for name, given in options.items() if given]:
+                click.secho(
+                    f"Ignoring {', '.join(ignored)}: set these with the "
+                    "Matplotlib window's controls.",
+                    fg="yellow",
+                )
+            window = InteractivePlotWindow(self.scans, scan_id, cmap=cmap)
         self._active_plot_windows.append(window)
+
+    def close_plots(self) -> None:
+        """Close all live plots so they stop refreshing."""
+        for win in self._active_plot_windows:
+            win.close()
+        self._active_plot_windows = []
 
     def set_fit_axes(
         self,

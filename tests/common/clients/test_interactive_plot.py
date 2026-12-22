@@ -649,3 +649,86 @@ def test_manual_x_cleared_when_missing_from_active_scans(
     fit_window.on_scan_toggle("47")
     fit_window.on_scan_toggle("48")
     assert fit_window.widgets["radio_x"].value_selected == "temp"
+
+
+def test_close_marks_window_closed(window: InteractivePlotWindow):
+    assert window.is_open() is True
+    window.close()
+    assert window.is_open() is False
+
+
+def test_flush_processes_gui_events(window: InteractivePlotWindow):
+    with patch.object(window.fig.canvas, "flush_events") as flush_events:
+        window.flush()
+    flush_events.assert_called_once()
+
+
+Y_SLOW = ScanMeta(
+    start={"hints": {"dimensions": [[["y"], "primary"], [["x"], "primary"]]}}
+)
+X_SLOW = ScanMeta(
+    start={"hints": {"dimensions": [[["x"], "primary"], [["y"], "primary"]]}}
+)
+GRID_POINTS = {
+    "det": [float(i + 1) for i in range(9)],
+    "x": [0.0, 1.0, 2.0] * 3,
+    "y": [0.0] * 3 + [1.0] * 3 + [2.0] * 3,
+}
+
+
+def _radio_2d(win: InteractivePlotWindow) -> tuple[str, ...]:
+    return tuple(win.widgets[f"radio_{a}"].value_selected for a in "xyz")
+
+
+@pytest.mark.parametrize("mode", [PlotMode.GRID_2D, PlotMode.CONTOUR_2D])
+def test_2d_defaults_use_scan_axes_with_detector_first(mode: PlotMode):
+    scans = {"g": ScanRecord(data=dict(GRID_POINTS), meta=Y_SLOW)}
+    win = InteractivePlotWindow(scans, initial_scan_id="g")
+    win.on_mode_change(mode)
+    assert _radio_2d(win) == ("x", "y", "det")
+
+
+@pytest.mark.parametrize(
+    "old_meta, new_meta, expected",
+    [
+        pytest.param(ScanMeta(), Y_SLOW, ("x", "y", "det"), id="start_then_event"),
+        pytest.param(Y_SLOW, X_SLOW, ("y", "x", "det"), id="new_scan_swapped_axes"),
+    ],
+)
+def test_2d_auto_axes_follow_new_scan(
+    old_meta: ScanMeta, new_meta: ScanMeta, expected: tuple[str, ...]
+):
+    scans = {"old": ScanRecord(data=dict(GRID_POINTS), meta=old_meta)}
+    win = InteractivePlotWindow(scans, initial_scan_id="old")
+    win.on_mode_change(PlotMode.GRID_2D)
+    scans["new"] = ScanRecord(meta=new_meta)  # start document, no data yet
+    win.update_plot()
+    waiting = (win.x_field, win.y_field, win.z_field)
+    scans["new"].data.update({"det": [1.0], "x": [0.0], "y": [0.0]})  # first event
+    win.update_plot()
+    assert (waiting, _radio_2d(win), win.ax.get_title()) == (
+        (None, None, None),
+        expected,
+        f"Scan new: {expected[2]}",
+    )
+
+
+@pytest.mark.parametrize(
+    "handler, expected",
+    [
+        ("on_x_change", ("mon", "x", "det")),
+        ("on_y_change", ("y", "mon", "det")),
+        ("on_z_change", ("y", "x", "mon")),
+    ],
+)
+def test_2d_manual_pick_survives_new_scan(handler: str, expected: tuple[str, ...]):
+    data = {**GRID_POINTS, "mon": [1.0] * 9}
+    scans = {"old": ScanRecord(data=data, meta=Y_SLOW)}
+    win = InteractivePlotWindow(scans, initial_scan_id="old")
+    win.on_mode_change(PlotMode.GRID_2D)
+    getattr(win, handler)("mon")
+    scans["new"] = ScanRecord(meta=X_SLOW)
+    win.update_plot()
+    scans["new"].data.update({"det": [1.0], "x": [0.0], "y": [0.0], "mon": [1.0]})
+    win.update_plot()
+    assert (win.x_field, win.y_field, win.z_field) == expected

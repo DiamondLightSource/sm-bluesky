@@ -1,6 +1,4 @@
-import math
 from collections.abc import Callable
-from enum import StrEnum
 from typing import Any
 
 import click
@@ -16,30 +14,39 @@ from sm_bluesky.common.math.rebinning import (
     grid_heatmap,
 )
 
+from .plot_common import (
+    DEFAULT_CMAP,
+    DERIVATIVES,
+    FitCurve,
+    PlotMode,
+    active_fields,
+    analysis_signature,
+    contour_points,
+    default_y,
+    derivative_axis_label,
+    fit_curve_label,
+    fit_curve_xy,
+    fit_metrics,
+    fit_x_axes,
+    format_ylabel,
+    latest_scan,
+    n_points,
+    ordered_scans,
+    plan_lines,
+    positive_range,
+    resolve_2d_fields,
+    title_notes,
+)
 from .scan_models import POINT_NUMBER, FitSummary, ScanRecord
 
+__all__ = [
+    "DEFAULT_CMAP",
+    "FitCurve",
+    "InteractivePlotWindow",
+    "PlotMode",
+]
 
-class PlotMode(StrEnum):
-    """Supported plotting modes for the interactive plot window."""
-
-    LINE_1D = "1D Line"
-    GRID_2D = "2D Grid"
-    CONTOUR_2D = "2D Contour"
-
-
-class FitCurve(StrEnum):
-    """Analysis curves that can be overlaid on the selected Y channels."""
-
-    GAUSSIAN = "Gaussian fit"
-    D1 = "d/dx"
-    D2 = "d²/dx²"
-
-
-# Plot defaults and display limits
-DEFAULT_CMAP = "viridis"
 NO_FIELDS = "(no data)"
-MAX_YLABEL_CHANNELS = 2
-MAX_FIT_METRICS = 3
 
 # Axes and widget boxes in figure fractions: (left, bottom, width, height)
 AX_1D = (0.09, 0.10, 0.63, 0.83)
@@ -63,17 +70,6 @@ PANEL_2D = {
     "y": (0.76, 0.225, 0.21, 0.115),
     "z": (0.76, 0.070, 0.21, 0.115),
 }
-
-
-def _has_positive_number(values: Any) -> bool:
-    """Return True if values contain at least one positive real number."""
-    if isinstance(values, bool):
-        return False
-    if isinstance(values, int | float | np.number):
-        return bool(values > 0)
-    if isinstance(values, list | tuple | np.ndarray):
-        return any(_has_positive_number(v) for v in values)
-    return False
 
 
 class InteractivePlotWindow:
@@ -122,6 +118,9 @@ class InteractivePlotWindow:
         self.active_y_states: dict[str, bool] = {}
         self._auto_default_y: str | None = None
         self._manual_x: str | None = None
+        # 2D X, Y, Z picked with the radio buttons; None means automatic.
+        self._manual_2d: list[str | None] = [None, None, None]
+        self._last_seen_2d: tuple[Any, tuple[str, ...]] = (None, ())
         self.active_fit_states: dict[FitCurve, bool] = dict.fromkeys(FitCurve, False)
         self.last_seen_points: dict[Any, int] = {}
         self._last_seen_fields: list[str] = []
@@ -201,14 +200,11 @@ class InteractivePlotWindow:
 
     def get_active_fields(self) -> list[str]:
         """Return a sorted list of all data fields across active scans."""
-        fields = set()
-        for s_id in self.active_scans:
-            fields.update(list(self.scans_source[s_id].data))
-        return sorted(fields)
+        return active_fields(self.scans_source, self.active_scans)
 
     def get_ordered_active_scans(self) -> list[Any]:
         """Return the active scan IDs in scan order."""
-        return [s for s in self.scans if s in self.active_scans]
+        return ordered_scans(self.scans, self.active_scans)
 
     def get_visible_scans(self) -> list[Any]:
         """Return up to 10 active and most recent scan IDs in scan order."""
@@ -224,13 +220,7 @@ class InteractivePlotWindow:
 
     def get_2d_scan(self) -> Any | None:
         """Return the most recent active scan ID for 2D plotting, or None."""
-        if not self.active_scans:
-            return None
-        n_scans = len(self.scans)
-        return max(
-            self.active_scans,
-            key=lambda s: self.scans.index(s) if s in self.scans else n_scans,
-        )
+        return latest_scan(self.scans, self.active_scans)
 
     def get_2d_fields(self) -> list[str]:
         """Return the available field names for the current 2D scan."""
@@ -318,25 +308,7 @@ class InteractivePlotWindow:
 
     def _default_y(self, fields: list[str]) -> str | None:
         """Pick Y: Gaussian fitted, any fit, hinted detector, non-motor, then first."""
-        if not fields:
-            return None
-
-        records = [self.scans_source[s] for s in self.active_scans]
-        metas_with_axes = [r.meta for r in records if r.meta.scan_axes]
-
-        analyses = [item for r in records for item in list(r.analysis.items())]
-        gaussian_fitted = {f for f, s in analyses if s.gaussian}
-        fitted = {f for f, _ in analyses}
-        detectors = {f for r in records for f in r.meta.detector_fields}
-        non_axes = {
-            f for f in fields if any(not m.is_scan_axis(f) for m in metas_with_axes)
-        }
-
-        for preferred in (gaussian_fitted, fitted, detectors, non_axes):
-            for f in fields:
-                if f in preferred:
-                    return f
-        return fields[0]
+        return default_y(self.scans_source, self.active_scans, fields)
 
     def _build_controls_1d(self, old_x: str | None = None) -> None:
         """Build X-axis radio buttons and Y-channel checkboxes for 1D mode."""
@@ -386,27 +358,18 @@ class InteractivePlotWindow:
         self.widgets["check_fit"].on_clicked(self.on_fit_toggle)
 
     def _resolve_2d_fields(self, fields: list[str]) -> None:
-        """Set default X, Y, and Z fields for 2D plotting if unset or invalid."""
-        if not fields:
-            self.x_field = self.y_field = self.z_field = None
-            return
-
-        candidates = [f for f in fields if f != POINT_NUMBER] or fields
-        defaults = (
-            candidates[0],
-            candidates[1] if len(candidates) > 1 else candidates[0],
-            candidates[2] if len(candidates) > 2 else candidates[-1],
+        """Choose X, Y and Z: manual picks if present, else scan defaults."""
+        s_id = self.get_2d_scan()
+        record = self.scans_source[s_id] if s_id is not None else None
+        manual_x, manual_y, manual_z = self._manual_2d
+        self.x_field, self.y_field, self.z_field = resolve_2d_fields(
+            fields, manual_x, manual_y, manual_z, record
         )
-        if self.x_field not in fields:
-            self.x_field = defaults[0]
-        if self.y_field not in fields:
-            self.y_field = defaults[1]
-        if self.z_field not in fields:
-            self.z_field = defaults[2]
 
     def _build_controls_2d(self) -> None:
         """Build X, Y, and Z radio buttons for 2D plotting modes."""
         fields = self.get_2d_fields()
+        self._last_seen_2d = (self.get_2d_scan(), tuple(fields))
         self._resolve_2d_fields(fields)
         options = fields or [NO_FIELDS]
 
@@ -455,19 +418,19 @@ class InteractivePlotWindow:
             if self.mode == PlotMode.LINE_1D:
                 self._manual_x = label
             else:
-                self.x_field = label
+                self.x_field = self._manual_2d[0] = label
         self.draw_plot()
 
     def on_y_change(self, label: str | None) -> None:
         """Handle Y-axis field selection changes in 2D mode and redraw."""
         if label not in (None, NO_FIELDS):
-            self.y_field = label
+            self.y_field = self._manual_2d[1] = label
         self.draw_plot()
 
     def on_z_change(self, label: str | None) -> None:
         """Handle Z-axis field selection changes in 2D mode and redraw."""
         if label not in (None, NO_FIELDS):
-            self.z_field = label
+            self.z_field = self._manual_2d[2] = label
         self.draw_plot()
 
     def on_y_toggle(self, label: str | None) -> None:
@@ -500,12 +463,7 @@ class InteractivePlotWindow:
         ):
             return
         shown_ys = [y for y, active in self.active_y_states.items() if active]
-        fit_xs: set[str] = set()
-        for s_id in self.active_scans:
-            analysis = self.scans_source[s_id].analysis
-            for y in shown_ys:
-                if (summary := analysis.get(y)) is not None:
-                    fit_xs.add(summary.x)
+        fit_xs = fit_x_axes(self.scans_source, self.active_scans, shown_ys)
 
         if len(fit_xs) != 1:
             return
@@ -559,171 +517,53 @@ class InteractivePlotWindow:
         self._reset_deriv_axis()
         x_widget = self.widgets.get("radio_x")
         selected_x = x_widget.value_selected if x_widget else POINT_NUMBER
-        x_choice = selected_x
-        missing_x_scans: list[str] = []
-
-        if x_choice != POINT_NUMBER:
-            missing_x_scans = [
-                str(s_id)
-                for s_id in self.get_ordered_active_scans()
-                if x_choice not in self.scans_source[s_id].data
-            ]
-            if missing_x_scans:
-                x_choice = POINT_NUMBER
-
-        y_labels: list[str] = []
-        fitted: list[tuple[Any, FitSummary]] = []
-        other_fit_xs: set[str] = set()
-        failed_gaussians: list[str] = []
-        has_pos = False
-        for s_id in self.get_ordered_active_scans():
-            record = self.scans_source[s_id]
-            s_data = record.data
-
-            if x_choice == POINT_NUMBER or x_choice not in s_data:
-                first_key = next(iter(s_data.keys())) if s_data else None
-                n_pts = len(s_data[first_key]) if first_key else 0
-                x_vals = list(range(1, n_pts + 1))
-            else:
-                x_vals = s_data[x_choice]
-
-            for y_field, is_active in self.active_y_states.items():
-                if not (is_active and y_field in s_data):
-                    continue
-                min_len = min(len(x_vals), len(s_data[y_field]))
-                y_vals = s_data[y_field][:min_len]
-                if self.log_scale and not has_pos:
-                    has_pos = _has_positive_number(y_vals)
-                lines = self.ax.plot(
-                    x_vals[:min_len],
-                    y_vals,
-                    marker="o",
-                    label=f"Scan {s_id}: {y_field}",
+        shown_ys = [y for y, active in self.active_y_states.items() if active]
+        plan = plan_lines(
+            self.scans_source,
+            self.get_ordered_active_scans(),
+            shown_ys,
+            selected_x,
+            self.active_fit_states,
+            self.log_scale,
+        )
+        for series in plan.series:
+            lines = self.ax.plot(
+                series.x[: len(series.y)],
+                series.y,
+                marker="o",
+                label=f"Scan {series.scan_id}: {series.y_field}",
+            )
+            if series.summary is not None:
+                self._draw_fit_curves(
+                    series.scan_id, series.summary, series.x, lines[0].get_color()
                 )
-                if y_field not in y_labels:
-                    y_labels.append(y_field)
 
-                summary = record.analysis.get(y_field)
-                if summary is None or not any(self.active_fit_states.values()):
-                    continue
-                if summary.x != x_choice:
-                    other_fit_xs.add(summary.x)
-                    continue
-                if self.active_fit_states[FitCurve.GAUSSIAN] and not summary.gaussian:
-                    failed_gaussians.append(f"{s_id} {y_field}")
-                if self._draw_fit_curves(s_id, summary, x_vals, lines[0].get_color()):
-                    fitted.append((s_id, summary))
-
-        self.ax.set_xlabel(x_choice)
-        self.ax.set_ylabel(self._format_ylabel(y_labels))
-        title = "Live Plot"
-        if missing_x_scans:
-            scans_str = ", ".join(missing_x_scans)
-            title += f" (scan {scans_str} missing '{selected_x}'; using {POINT_NUMBER})"
-        elif len(other_fit_xs) == 1:
-            (fit_x,) = other_fit_xs
-            title += f" (select X '{fit_x}' to show fits)"
-        elif other_fit_xs:
-            xs_str = ", ".join(sorted(other_fit_xs))
-            title += f" (fits use different X axes: {xs_str})"
-        if len(failed_gaussians) == 1:
-            title += f" (Gaussian fit failed: {failed_gaussians[0]})"
-        elif failed_gaussians:
-            title += f" (Gaussian fit failed for {len(failed_gaussians)} channels)"
-        self.ax.set_title(title)
+        self.ax.set_xlabel(plan.x_choice)
+        self.ax.set_ylabel(format_ylabel(plan.y_labels))
+        self.ax.set_title("Live Plot" + title_notes(plan))
         self.ax.grid(True)
-        self._draw_legend_and_fit_text(x_choice, fitted)
-        self.ax.set_yscale("log" if self.log_scale and has_pos else "linear")
+        self._draw_legend_and_fit_text(plan.x_choice, plan.fitted)
+        self.ax.set_yscale("log" if plan.has_positive else "linear")
         self.fig.canvas.draw_idle()
 
     def _draw_fit_curves(
-        self, s_id: Any, summary: FitSummary, x_vals: list[Any], colour: Any
-    ) -> bool:
-        """Draw the enabled fit curves for one channel; return True if any drawn."""
-        drawn = False
-        if self.active_fit_states[FitCurve.GAUSSIAN] and summary.gaussian:
-            n_pts = min(len(x_vals), len(summary.gaussian))
-            xs = np.asarray(x_vals[:n_pts], dtype=float)
-            order = np.argsort(xs, kind="stable")
-            self.ax.plot(
-                xs[order],
-                np.asarray(summary.gaussian[:n_pts], dtype=float)[order],
-                linestyle="--",
-                color=colour,
-                label=f"Scan {s_id}: Gaussian fit of {summary.y}",
-            )
-            drawn = True
-        d1_label = (
-            f"d ln({summary.y})/dx"
-            if summary.log_df
-            else f"{FitCurve.D1} of {summary.y}"
-        )
-        d2_label = (
-            f"d² ln({summary.y})/dx²"
-            if summary.log_df
-            else f"{FitCurve.D2} of {summary.y}"
-        )
-        for kind, values, style, curve_label in (
-            (FitCurve.D1, summary.d1, ":", d1_label),
-            (FitCurve.D2, summary.d2, "-.", d2_label),
-        ):
-            if not (self.active_fit_states[kind] and values):
+        self, s_id: Any, summary: FitSummary, x_vals: Any, colour: Any
+    ) -> None:
+        """Draw the enabled fit curves for one channel."""
+        styles = {FitCurve.GAUSSIAN: "--", FitCurve.D1: ":", FitCurve.D2: "-."}
+        for kind, style in styles.items():
+            if not self.active_fit_states[kind]:
                 continue
-            n_pts = min(len(x_vals), len(values))
+            if (xy := fit_curve_xy(kind, summary, x_vals)) is None:
+                continue
+            label = f"Scan {s_id}: {fit_curve_label(kind, summary)}"
+            if kind is FitCurve.GAUSSIAN:
+                self.ax.plot(*xy, linestyle=style, color=colour, label=label)
+                continue
             self.ax_deriv.set_visible(True)
             self.ax_deriv.plot(
-                x_vals[:n_pts],
-                values[:n_pts],
-                linestyle=style,
-                marker=".",
-                color=colour,
-                label=f"Scan {s_id}: {curve_label}",
+                *xy, linestyle=style, marker=".", color=colour, label=label
             )
-            drawn = True
-        return drawn
-
-    @staticmethod
-    def _format_ylabel(y_labels: list[str]) -> str:
-        """Name the plotted channels, or summarise when there are too many."""
-        if len(y_labels) > MAX_YLABEL_CHANNELS:
-            return "Multiple channels"
-        return ", ".join(y_labels)
-
-    def _format_fit_line(self, s_id: Any, summary: FitSummary) -> str | None:
-        """Format finite fit metrics for one channel as a header plus short lines."""
-
-        def metrics(pairs: tuple[tuple[str, float], ...]) -> str:
-            return ", ".join(f"{n}={v:.4g}" for n, v in pairs if math.isfinite(v))
-
-        rows: list[str] = []
-        if self.active_fit_states[FitCurve.GAUSSIAN] and summary.gaussian:
-            rows.append(
-                metrics(
-                    (
-                        ("centre", summary.centre),
-                        ("FWHM", summary.fwhm),
-                        ("height", summary.height),
-                        ("amplitude", summary.amplitude),
-                    )
-                )
-            )
-        if (self.active_fit_states[FitCurve.D1] and summary.d1) or (
-            self.active_fit_states[FitCurve.D2] and summary.d2
-        ):
-            rows.append(
-                metrics(
-                    (
-                        ("max_slope_x", summary.max_slope_x),
-                        ("min_slope_x", summary.min_slope_x),
-                    )
-                )
-            )
-        rows.append(metrics((("COM", summary.com),)))
-        rows = [row for row in rows if row]
-        if not rows:
-            return None
-        header = f"Scan {s_id}, {summary.y} vs {summary.x}"
-        return "\n".join([header, *(f"  {row}" for row in rows)])
 
     def _draw_legend_and_fit_text(
         self, x_choice: str, fitted: list[tuple[Any, FitSummary]]
@@ -732,37 +572,14 @@ class InteractivePlotWindow:
         self.ax.set_position(AX_1D_TWIN if self.ax_deriv.get_visible() else AX_1D)
         if self.ax_deriv.get_visible():
             deriv_fits = [s for _, s in fitted if s.d1 or s.d2]
-            all_log = bool(deriv_fits) and all(s.log_df for s in deriv_fits)
-            any_log = any(s.log_df for s in deriv_fits)
-            if all_log:
-                d1_ax, d2_ax = f"d ln(y)/d({x_choice})", f"d² ln(y)/d({x_choice})²"
-            elif any_log:
-                d1_ax = d2_ax = "derivatives (see legend)"
-            else:
-                d1_ax, d2_ax = f"d/d({x_choice})", f"d²/d({x_choice})²"
-            axis_labels = {FitCurve.D1: d1_ax, FitCurve.D2: d2_ax}
-            shown = [
-                label
-                for kind, label in axis_labels.items()
-                if self.active_fit_states[kind]
-            ]
-            self.ax_deriv.set_ylabel(", ".join(dict.fromkeys(shown)))
+            shown = [k for k in DERIVATIVES if self.active_fit_states[k]]
+            self.ax_deriv.set_ylabel(derivative_axis_label(x_choice, deriv_fits, shown))
 
         handles, labels = self.ax.get_legend_handles_labels()
         deriv_handles, deriv_labels = self.ax_deriv.get_legend_handles_labels()
         if not (handles or deriv_handles):
             return
-        metrics = [
-            line
-            for s_id, summary in fitted
-            if (line := self._format_fit_line(s_id, summary))
-        ]
-        if len(metrics) > MAX_FIT_METRICS:
-            hidden = len(metrics) - MAX_FIT_METRICS
-            metrics = [
-                *metrics[:MAX_FIT_METRICS],
-                f"+{hidden} more (see scans[...].analysis)",
-            ]
+        metrics = fit_metrics(fitted, self.active_fit_states)
         self.ax.legend(
             handles + deriv_handles,
             labels + deriv_labels,
@@ -775,16 +592,9 @@ class InteractivePlotWindow:
 
     def _get_2d_norm(self, zs: list[float]) -> Any:
         """Return a LogNorm for positive Z values if log scale is on, else None."""
-        if not self.log_scale:
+        if not self.log_scale or (limits := positive_range(zs)) is None:
             return None
-        positives = [v for v in zs if v > 0]
-        if not positives:
-            return None
-        vmin = min(positives)
-        vmax = max(positives)
-        if vmin == vmax:
-            vmin = vmin * 0.9
-            vmax = vmax * 1.1
+        vmin, vmax = limits
         return LogNorm(vmin=vmin, vmax=vmax)
 
     def _draw_2d_plot(
@@ -844,22 +654,16 @@ class InteractivePlotWindow:
         self, xs: list[float], ys: list[float], zs: list[float], norm: Any = None
     ) -> Any:
         """Render 2D data as a filled contour plot, falling back to scatter."""
-        if norm is not None:
-            pos_pts = [(x, y, z) for x, y, z in zip(xs, ys, zs, strict=True) if z > 0]
-            if len(pos_pts) >= 3 and len({round(p[2], 6) for p in pos_pts}) > 1:
-                cx, cy, cz = zip(*pos_pts, strict=False)
-                try:
-                    tri = Triangulation(cx, cy)
-                    levels = np.geomspace(norm.vmin, norm.vmax, 15)
-                    return self.ax.tricontourf(
-                        tri, cz, levels=levels, cmap=self.cmap, norm=norm
-                    )
-                except Exception:
-                    pass
-        elif len(xs) >= 3 and len({round(v, 6) for v in zs}) > 1:
+        if (pts := contour_points(xs, ys, zs, norm is not None)) is not None:
+            cx, cy, cz = pts
             try:
-                tri = Triangulation(xs, ys)
-                return self.ax.tricontourf(tri, zs, cmap=self.cmap)
+                tri = Triangulation(cx, cy)
+                if norm is None:
+                    return self.ax.tricontourf(tri, cz, cmap=self.cmap)
+                levels = np.geomspace(norm.vmin, norm.vmax, 15)
+                return self.ax.tricontourf(
+                    tri, cz, levels=levels, cmap=self.cmap, norm=norm
+                )
             except Exception:
                 pass
         return self.ax.scatter(xs, ys, c=zs, cmap=self.cmap, norm=norm)
@@ -874,7 +678,7 @@ class InteractivePlotWindow:
 
     def update_plot(self) -> None:
         """Check for new scans, fields, or points and refresh the UI and plot."""
-        if not plt.fignum_exists(self.fig.number):
+        if not self.is_open():
             return
 
         new_scans = list(self.scans_source.keys())
@@ -891,19 +695,24 @@ class InteractivePlotWindow:
         if fields_changed:
             self._last_seen_fields = current_fields
 
-        current_analysis = tuple(
-            (s_id, y_field, summary)
-            for s_id in self.get_ordered_active_scans()
-            for y_field, summary in list(self.scans_source[s_id].analysis.items())
+        current_analysis = analysis_signature(
+            self.scans_source, self.get_ordered_active_scans()
         )
         analysis_changed = current_analysis != self._last_seen_analysis
         self._last_seen_analysis = current_analysis
 
-        needs_redraw = added or fields_changed or analysis_changed
+        scan_2d_changed = (
+            self.mode != PlotMode.LINE_1D
+            and (
+                self.get_2d_scan(),
+                tuple(self.get_2d_fields()),
+            )
+            != self._last_seen_2d
+        )
+
+        needs_redraw = added or fields_changed or analysis_changed or scan_2d_changed
         for s_id in self.active_scans:
-            s_data = self.scans_source[s_id].data
-            first_key = next(iter(s_data.keys())) if s_data else None
-            n_pts = len(s_data[first_key]) if first_key else 0
+            n_pts = n_points(self.scans_source[s_id].data)
             if self.last_seen_points.get(s_id, 0) != n_pts:
                 self.last_seen_points[s_id] = n_pts
                 needs_redraw = True
@@ -922,7 +731,7 @@ class InteractivePlotWindow:
                 self._auto_default_y = None
                 auto_y_changed = True
 
-        if added or fields_changed or auto_y_changed:
+        if added or fields_changed or auto_y_changed or scan_2d_changed:
             self.build_ui()
 
         if analysis_changed:
@@ -930,3 +739,15 @@ class InteractivePlotWindow:
 
         if needs_redraw:
             self.draw_plot()
+
+    def is_open(self) -> bool:
+        """Return whether the Matplotlib figure window is still open."""
+        return plt.fignum_exists(self.fig.number)
+
+    def flush(self) -> None:
+        """Process pending GUI events so the window stays responsive."""
+        self.fig.canvas.flush_events()
+
+    def close(self) -> None:
+        """Close the figure window."""
+        plt.close(self.fig)
